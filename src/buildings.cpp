@@ -23,6 +23,7 @@
 #include "protoutils.hpp"
 #include "spawn.hpp"
 
+#include "hexagonal/ring.hpp"
 #include "mapdata/regionmap.hpp"
 #include "proto/config.pb.h"
 #include "proto/roconfig.hpp"
@@ -71,20 +72,47 @@ GetBuildingShape (const Building& b, const Context& ctx)
 }
 
 void
-GetGateway (const Building& b, const Context& ctx,
+GetGateway (const std::string& type, const proto::ShapeTransformation& trafo,
+            const HexCoord& pos, const RoConfig& cfg,
             HexCoord& centre, unsigned& radius)
 {
-  const auto& roData = ctx.RoConfig ().Building (b.GetType ());
+  const auto& roData = cfg.Building (type);
   if (!roData.has_gateway ())
     {
-      centre = b.GetCentre ();
+      centre = pos;
       radius = roData.enter_radius ();
       return;
     }
 
-  centre = TransformTile (roData.gateway ().centre (),
-                          b.GetProto ().shape_trafo (), b.GetCentre ());
+  centre = TransformTile (roData.gateway ().centre (), trafo, pos);
   radius = roData.gateway ().radius ();
+}
+
+void
+GetGateway (const Building& b, const Context& ctx,
+            HexCoord& centre, unsigned& radius)
+{
+  GetGateway (b.GetType (), b.GetProto ().shape_trafo (), b.GetCentre (),
+              ctx.RoConfig (), centre, radius);
+}
+
+std::vector<HexCoord>
+GetGatewayTiles (const std::string& type,
+                 const proto::ShapeTransformation& trafo,
+                 const HexCoord& pos, const RoConfig& cfg)
+{
+  std::vector<HexCoord> res;
+  if (!cfg.Building (type).has_gateway ())
+    return res;
+
+  HexCoord centre;
+  unsigned radius;
+  GetGateway (type, trafo, pos, cfg, centre, radius);
+  for (unsigned r = 0; r <= radius; ++r)
+    for (const auto& c : L1Ring (centre, r))
+      res.push_back (c);
+
+  return res;
 }
 
 bool
@@ -109,6 +137,11 @@ CanPlaceBuilding (const std::string& type,
       if (!dyn.IsFree (c))
         {
           VLOG (1) << "Position " << c << " has a dynamic obstacle";
+          return false;
+        }
+      if (dyn.IsGateway (c))
+        {
+          VLOG (1) << "Position " << c << " is in a building's gateway";
           return false;
         }
 
