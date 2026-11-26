@@ -63,9 +63,13 @@ static constexpr unsigned MAX_CHOSEN_SPEED = 1'000'000;
  * The maximum number of waypoints a character can have.  This applies to
  * the waypoints set with a move, and also to the total after extending them.
  * It is consensus relevant, as it makes moves with more waypoints invalid.
- * Paths across the whole map have up to about 1'500 waypoints.
+ * Since each update of a character parses all its waypoints, this bounds the
+ * work for it.  A path with few turns stays well below it even across the
+ * whole map.  Longer lists (e.g. from findpath, up to about 1'500 waypoints
+ * across the map) can be sent in parts while the character moves, as
+ * waypoint extensions once reached waypoints have been removed.
  */
-static constexpr size_t MAX_WAYPOINTS = 10'000;
+static constexpr size_t MAX_WAYPOINTS = 300;
 
 /** Amounts of fungible items.  */
 using FungibleAmountMap = std::map<std::string, Quantity>;
