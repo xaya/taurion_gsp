@@ -531,9 +531,10 @@ TEST_F (ProcessEnterBuildingsTests, EnteringEffects)
   auto c = GetCharacter (10);
   c->SetPosition (HexCoord (5, 0));
   c->SetEnterBuilding (1);
-  proto::TargetId t;
-  t.set_id (42);
-  c->SetTarget (t);
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  c->SetTargets (t);
   c->SetFriendlyTargets (true);
   c.reset ();
 
@@ -546,7 +547,7 @@ TEST_F (ProcessEnterBuildingsTests, EnteringEffects)
   ASSERT_TRUE (c->IsInBuilding ());
   EXPECT_EQ (c->GetBuildingId (), 1);
   EXPECT_EQ (c->GetEnterBuilding (), Database::EMPTY_ID);
-  EXPECT_FALSE (c->HasTarget ());
+  EXPECT_FALSE (c->HasTargets ());
   EXPECT_FALSE (c->HasFriendlyTargets ());
   EXPECT_FALSE (dyn->HasVehicle (HexCoord (5, 0)));
   c.reset ();

@@ -337,7 +337,7 @@ CharacterTable::QueryWithTarget ()
   auto stmt = db.Prepare (R"(
     SELECT *
       FROM `characters`
-      WHERE (`target` IS NOT NULL) OR `friendlytargets`
+      WHERE (`targets` IS NOT NULL) OR `friendlytargets`
       ORDER BY `id`
   )");
   return stmt.Query<CharacterResult> ();

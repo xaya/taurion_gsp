@@ -210,29 +210,67 @@ TEST_F (CharacterJsonTests, VehicleAndFitments)
   })");
 }
 
-TEST_F (CharacterJsonTests, Target)
+TEST_F (CharacterJsonTests, Targets)
 {
   auto c = tbl.CreateNew ("domob", Faction::RED);
-  proto::TargetId t;
-  t.set_id (5);
-  t.set_type (proto::TargetId::TYPE_CHARACTER);
-  c->SetTarget (t);
+  auto* cd = c->MutableProto ().mutable_combat_data ();
+  cd->add_attacks ()->set_range (5);
+  cd->add_attacks ()->set_area (1);
+  cd->add_attacks ()->set_range (2);
+  proto::AttackTargets t;
+  auto* entry = t.add_attacks ();
+  entry->set_id (5);
+  entry->set_type (proto::TargetId::TYPE_CHARACTER);
+  t.add_attacks ();
+  entry = t.add_attacks ();
+  entry->set_id (42);
+  entry->set_type (proto::TargetId::TYPE_BUILDING);
+  c->SetTargets (t);
   c.reset ();
 
+  /* The last attack has no target.  */
   c = tbl.CreateNew ("domob", Faction::GREEN);
-  t.set_id (42);
-  t.set_type (proto::TargetId::TYPE_BUILDING);
-  c->SetTarget (t);
+  cd = c->MutableProto ().mutable_combat_data ();
+  cd->add_attacks ()->set_range (5);
+  cd->add_attacks ()->set_range (2);
+  t.mutable_attacks ()->RemoveLast ();
+  c->SetTargets (t);
   c.reset ();
 
-  tbl.CreateNew ("domob", Faction::BLUE);
+  c = tbl.CreateNew ("domob", Faction::BLUE);
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  c.reset ();
 
   ExpectStateJson (R"({
     "characters":
       [
-        {"faction": "r", "combat": {"target": {"id": 5, "type": "character"}}},
-        {"faction": "g", "combat": {"target": {"id": 42, "type": "building"}}},
-        {"faction": "b", "combat": {"target": null}}
+        {
+          "faction": "r",
+          "combat":
+            {
+              "attacks":
+                [
+                  {"range": 5, "target": {"id": 5, "type": "character"}},
+                  {"area": 1, "target": null},
+                  {"range": 2, "target": {"id": 42, "type": "building"}}
+                ]
+            }
+        },
+        {
+          "faction": "g",
+          "combat":
+            {
+              "attacks":
+                [
+                  {"range": 5, "target": {"id": 5, "type": "character"}},
+                  {"range": 2, "target": null}
+                ]
+            }
+        },
+        {
+          "faction": "b",
+          "combat": {"attacks": [{"range": 5, "target": null}]}
+        }
       ]
   })");
 }
@@ -1035,10 +1073,11 @@ TEST_F (BuildingJsonTests, CombatData)
   regen.mutable_regeneration_mhp ()->set_shield (1'001);
   regen.mutable_max_hp ()->set_armour (100);
   regen.mutable_max_hp ()->set_shield (50);
-  proto::TargetId t;
-  t.set_id (10);
-  t.set_type (proto::TargetId::TYPE_CHARACTER);
-  h->SetTarget (t);
+  proto::AttackTargets t;
+  auto* target = t.add_attacks ();
+  target->set_id (10);
+  target->set_type (proto::TargetId::TYPE_CHARACTER);
+  h->SetTargets (t);
   h->MutableEffects ().mutable_range ()->set_percent (-10);
   h.reset ();
 
@@ -1047,7 +1086,7 @@ TEST_F (BuildingJsonTests, CombatData)
       [
         {
           "id": 1,
-          "combat": {"target": null, "effects": null}
+          "combat": {"attacks": null, "effects": null}
         },
         {
           "id": 2,
@@ -1061,10 +1100,13 @@ TEST_F (BuildingJsonTests, CombatData)
                 },
               "attacks":
                 [
-                  {"range": 5, "damage": {"min": 1, "max": 2}}
+                  {
+                    "range": 5,
+                    "damage": {"min": 1, "max": 2},
+                    "target": {"id": 10}
+                  }
                 ],
-              "effects": {"range": {"percent": -10}},
-              "target": { "id": 10 }
+              "effects": {"range": {"percent": -10}}
             }
         }
       ]

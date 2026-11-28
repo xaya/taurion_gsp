@@ -134,7 +134,7 @@ message Character
      - volatile movement proto (partial step, blocked for counter)
      - current HP proto
      - HP regeneration data proto
-     - selected target as TargetId proto (if any)
+     - targets of the attacks as AttackTargets proto (if any)
      - inventory proto
   */
 

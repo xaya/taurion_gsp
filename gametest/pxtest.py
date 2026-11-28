@@ -44,6 +44,16 @@ def offsetCoord (c, offs, inverse):
   }
 
 
+def attackTargets (data):
+  """
+  Returns the targets of all attacks that have one, in the order of the
+  attacks, from the JSON data of a character or building.
+  """
+
+  attacks = data["combat"].get ("attacks", [])
+  return [a["target"] for a in attacks if "target" in a]
+
+
 class Character (object):
   """
   Wrapper class around a character in the game state (already existing).
@@ -76,6 +86,9 @@ class Character (object):
 
   def isMoving (self):
     return "movement" in self.data
+
+  def getTargets (self):
+    return attackTargets (self.data)
 
   def getSpeed (self):
     return self.data["speed"]
@@ -182,6 +195,9 @@ class Building (object):
 
   def isFoundation (self):
     return "foundation" in self.data
+
+  def getTargets (self):
+    return attackTargets (self.data)
 
   def getOngoingConstruction (self):
     """

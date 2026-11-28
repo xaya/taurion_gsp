@@ -187,6 +187,10 @@ UpdateBuildingStats (Building& b, const RoConfig& cfg)
   else
     data = &roData.full_building ();
 
+  /* The targets belong to the attacks that are replaced.  */
+  b.ClearTargets ();
+  b.SetFriendlyTargets (false);
+
   *b.MutableProto ().mutable_combat_data () = data->combat_data ();
   b.MutableRegenData () = data->regen_data ();
   b.MutableHP () = data->regen_data ().max_hp ();
@@ -197,7 +201,7 @@ EnterBuilding (Character& c, const Building& b, DynObstacles& dyn)
 {
   dyn.RemoveVehicle (c.GetPosition ());
   c.SetBuildingId (b.GetId ());
-  c.ClearTarget ();
+  c.ClearTargets ();
   c.SetFriendlyTargets (false);
   c.SetEnterBuilding (Database::EMPTY_ID);
   StopCharacter (c);

@@ -38,6 +38,8 @@ Building::Building (Database& d, const std::string& t,
 
   if (f == Faction::ANCIENT)
     CHECK_EQ (owner, "");
+
+  Validate ();
 }
 
 Building::Building (Database& d, const Database::Result<BuildingResult>& res)
@@ -60,10 +62,13 @@ Building::Building (Database& d, const Database::Result<BuildingResult>& res)
   data = res.GetProto<BuildingResult::proto> ();
 
   VLOG (2) << "Fetched building with ID " << id << " from database result";
+  Validate ();
 }
 
 Building::~Building ()
 {
+  Validate ();
+
   /* For now, we only implement "full update".  For buildings, fields are
      not modified that often, so it seems not like a useful optimisation
      to specifically handle that case.  */
@@ -208,7 +213,7 @@ BuildingsTable::QueryWithTarget ()
   auto stmt = db.Prepare (R"(
     SELECT *
       FROM `buildings`
-      WHERE (`target` IS NOT NULL) OR `friendlytargets`
+      WHERE (`targets` IS NOT NULL) OR `friendlytargets`
       ORDER BY `id`
   )");
   return stmt.Query<BuildingResult> ();

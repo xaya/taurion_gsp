@@ -168,15 +168,17 @@ Json::Value
 GetCombatJsonObject (const CombatEntity& h)
 {
   Json::Value res(Json::objectValue);
-
-  if (h.HasTarget ())
-    res["target"] = TargetIdToJson (h.GetTarget ());
-
   const auto& pb = h.GetCombatData ();
+
+  const auto& targets = h.GetTargets ();
+
   Json::Value attacks(Json::arrayValue);
-  for (const auto& attack : pb.attacks ())
+  for (int i = 0; i < pb.attacks_size (); ++i)
     {
+      const auto& attack = pb.attacks (i);
       Json::Value obj(Json::objectValue);
+      if (i < targets.attacks_size () && targets.attacks (i).has_id ())
+        obj["target"] = TargetIdToJson (targets.attacks (i));
       if (attack.has_range ())
         obj["range"] = IntToJson (attack.range ());
       if (attack.has_area ())
