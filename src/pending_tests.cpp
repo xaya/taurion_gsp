@@ -1105,9 +1105,6 @@ TEST_F (PendingStateUpdaterTests, Waypoints)
   Process ("domob", R"({
     "c": {"id": 2, "wp": null}
   })");
-  Process ("domob", R"({
-    "c": {"id": 2, "send": "andy"}
-  })");
 
   ExpectStateJson (R"(
     {

@@ -807,20 +807,20 @@ protected:
   }
 
   /**
-   * Verifies that ownership of the characters with the given IDs matches
-   * the given names.  This can be used as a simple proxy for determining
-   * whether update commands were executed or not.
+   * Verifies which of the characters with the given IDs have a movement.
+   * Waypoint updates are used as a simple proxy for determining whether update
+   * commands were executed or not.
    */
   void
-  ExpectCharacterOwners (const std::map<Database::IdT, std::string>& expected)
+  ExpectMoving (const std::map<Database::IdT, bool>& expected)
   {
     for (const auto& entry : expected)
       {
         auto h = tbl.GetById (entry.first);
         ASSERT_TRUE (h != nullptr)
             << "Character ID " << entry.first << " does not exist";
-        ASSERT_EQ (h->GetOwner (), entry.second)
-            << "Character ID " << entry.first << " has wrong owner";
+        ASSERT_EQ (h->GetProto ().has_movement (), entry.second)
+            << "Character ID " << entry.first << " has wrong movement";
       }
   }
 
@@ -828,22 +828,22 @@ protected:
 
 TEST_F (CharacterUpdateTests, CreationAndUpdate)
 {
-  accounts.CreateNew ("daniel")->SetFaction (Faction::RED);
-  accounts.CreateNew ("andy")->SetFaction (Faction::RED);
+  GetTest ()->MutableProto ().set_speed (1'000);
+  const std::string wp = WpStr ({HexCoord (5, 0)});
 
   ProcessWithDevPayment (R"([{
     "name": "domob",
     "move":
       {
         "nc": [{}],
-        "c": [{"id": 1, "send": "daniel"}, {"id": 2, "send": "andy"}]
+        "c": [{"id": 1, "wp": )" + wp + R"(}, {"id": 2, "wp": )" + wp + R"(}]
       }
   }])", ctx.RoConfig ()->params ().character_cost () * COIN);
 
-  /* Transfer and creation should work fine together for two different
+  /* Update and creation should work fine together for two different
      characters (but in the same move).  The character created in the same
-     move should not be transferred.  */
-  ExpectCharacterOwners ({{1, "daniel"}, {2, "domob"}});
+     move should not be updated.  */
+  ExpectMoving ({{1, true}, {2, false}});
 }
 
 TEST_F (CharacterUpdateTests, AccountNotInitialised)
@@ -851,6 +851,7 @@ TEST_F (CharacterUpdateTests, AccountNotInitialised)
   db.SetNextId (10);
   auto c = tbl.CreateNew ("unknown account", Faction::GREEN);
   ASSERT_EQ (c->GetId (), 10);
+  c->MutableProto ().set_speed (1'000);
   c.reset ();
 
   ASSERT_EQ (accounts.GetByName ("unknown account"), nullptr);
@@ -859,48 +860,39 @@ TEST_F (CharacterUpdateTests, AccountNotInitialised)
     "name": "unknown account",
     "move":
       {
-        "c": {"id": 10, "send": "domob"}
+        "c": {"id": 10, "wp": )" + WpStr ({HexCoord (5, 0)}) + R"(}
       }
   }])", ctx.RoConfig ()->params ().character_cost () * COIN);
 
-  ExpectCharacterOwners ({{10, "unknown account"}});
+  ExpectMoving ({{10, false}});
 }
 
 TEST_F (CharacterUpdateTests, MultipleCharacters)
 {
-  SetupCharacter (10, "domob");
-  SetupCharacter (11, "domob");
-  SetupCharacter (12, "domob");
-  SetupCharacter (13, "domob");
-  SetupCharacter (14, "domob");
+  for (Database::IdT id = 10; id <= 14; ++id)
+    SetupCharacter (id, "domob")->MutableProto ().set_speed (1'000);
 
-  accounts.CreateNew ("andy")->SetFaction (Faction::RED);
-  accounts.CreateNew ("bob")->SetFaction (Faction::RED);
-  accounts.CreateNew ("charly")->SetFaction (Faction::RED);
-  accounts.CreateNew ("mallory")->SetFaction (Faction::RED);
-
-  /* This command is valid, and should transfer all characters accordingly;
-     the invalid ID array string is ignored, and also later sends of the
-     same character are invalid.  */
+  /* This command is valid, and should update all characters in the ID lists;
+     the ID given as string is invalid and ignored.  */
+  const std::string wp = WpStr ({HexCoord (5, 0)});
   Process (R"([{
     "name": "domob",
     "move":
       {
         "c":
           [
-            {"id": [12, 11], "send": "bob"},
-            {"id": "11", "send": "mallory"},
-            {"id": [13, 10], "send": "andy"},
-            {"id": 14, "send": "charly"}
+            {"id": [12, 11], "wp": )" + wp + R"(},
+            {"id": "14", "wp": )" + wp + R"(},
+            {"id": [13, 10], "wp": )" + wp + R"(}
           ]
       }
   }])");
-  ExpectCharacterOwners ({
-    {10, "andy"},
-    {11, "bob"},
-    {12, "bob"},
-    {13, "andy"},
-    {14, "charly"},
+  ExpectMoving ({
+    {10, true},
+    {11, true},
+    {12, true},
+    {13, true},
+    {14, false},
   });
 }
 
@@ -909,112 +901,64 @@ TEST_F (CharacterUpdateTests, MultipleCharacters)
    as this has interactions between the characters.  Hence that test is
    further down below, among the ProspectingMoveTests.  */
 
-TEST_F (CharacterUpdateTests, ValidTransfer)
-{
-  accounts.CreateNew ("andy")->SetFaction (Faction::RED);
-
-  EXPECT_EQ (GetTest ()->GetOwner (), "domob");
-  Process (R"([{
-    "name": "domob",
-    "move": {"c": {"id": 1, "send": "andy"}}
-  }])");
-  ExpectCharacterOwners ({{1, "andy"}});
-}
-
-TEST_F (CharacterUpdateTests, InvalidTransfer)
-{
-  accounts.CreateNew ("at limit")->SetFaction (Faction::RED);
-  for (unsigned i = 0; i < ctx.RoConfig ()->params ().character_limit (); ++i)
-    tbl.CreateNew ("at limit", Faction::RED)->SetPosition (HexCoord (i, 0));
-
-  accounts.CreateNew ("uninitialised account");
-  accounts.CreateNew ("wrong faction")->SetFaction (Faction::GREEN);
-
-  Process (R"([
-    {
-      "name": "domob",
-      "move": {"c": {"id": 1, "send": false}}
-    },
-    {
-      "name": "domob",
-      "move": {"c": {"id": 1, "send": "uninitialised account"}}
-    },
-    {
-      "name": "domob",
-      "move": {"c": {"id": 1, "send": "non-existant account"}}
-    },
-    {
-      "name": "domob",
-      "move": {"c": {"id": 1, "send": "wrong faction"}}
-    },
-    {
-      "name": "domob",
-      "move": {"c": {"id": 1, "send": "at limit"}}
-    }
-  ])");
-
-  ExpectCharacterOwners ({{1, "domob"}});
-}
-
 TEST_F (CharacterUpdateTests, OwnerCheck)
 {
   /* Verify that a later update works fine even if a previous character update
      (from the same move) failed due to the owner check.  */
-  SetupCharacter (9, "andy");
+  GetTest ()->MutableProto ().set_speed (1'000);
+  SetupCharacter (9, "andy")->MutableProto ().set_speed (1'000);
 
-  ExpectCharacterOwners ({{1, "domob"}, {9, "andy"}});
+  const std::string wp = WpStr ({HexCoord (5, 0)});
   Process (R"([{
     "name": "andy",
     "move": {"c": [
-      {"id": 1, "send": "andy"},
-      {"id": 9, "send": "domob"}
+      {"id": 1, "wp": )" + wp + R"(},
+      {"id": 9, "wp": )" + wp + R"(}
     ]}
   }])");
-  ExpectCharacterOwners ({{1, "domob"}, {9, "domob"}});
+  ExpectMoving ({{1, false}, {9, true}});
 }
 
 TEST_F (CharacterUpdateTests, InvalidUpdate)
 {
-  accounts.CreateNew ("andy")->SetFaction (Faction::RED);
-
   /* We want to test that one invalid update still allows for other
      updates (i.e. other characters) to be done successfully in the same
      move transaction.  Thus create another character that we will use
      for successful updates.  */
-  SetupCharacter (9, "domob");
+  SetupCharacter (9, "domob")->MutableProto ().set_speed (1'000);
 
-  for (const std::string upd : {"[]", "false",
-                                R"({"id": " ", "send": "andy"})",
-                                R"({"id": 5, "send": "andy"})"})
+  const std::string wp = WpStr ({HexCoord (5, 0)});
+  const std::string invalid[] = {
+    "[]",
+    "false",
+    R"({"id": " ", "wp": )" + wp + "}",
+    R"({"id": 5, "wp": )" + wp + "}",
+  };
+  for (const auto& upd : invalid)
     {
-      ASSERT_EQ (tbl.GetById (9)->GetOwner (), "domob");
+      ExpectMoving ({{9, false}});
       Process (R"([{
         "name": "domob",
         "move": {"c":[
           )" + upd + R"(,
-          {"id": 9, "send": "andy"}
+          {"id": 9, "wp": )" + wp + R"(}
         ]}
       }])");
 
-      auto h = tbl.GetById (9);
-      EXPECT_EQ (h->GetOwner (), "andy");
-      h->SetOwner ("domob");
+      ExpectMoving ({{9, true}});
+      tbl.GetById (9)->MutableProto ().clear_movement ();
     }
 
   /* Also within a single ID list, individual invalid IDs will be ignored
      and the rest still tried.  */
-  ASSERT_EQ (tbl.GetById (9)->GetOwner (), "domob");
   Process (R"([{
     "name": "domob",
     "move": {"c": {
       "id": [false, 5, " ", null, 9],
-      "send": "andy"
+      "wp": )" + wp + R"(
     }}
   }])");
-
-  auto h = tbl.GetById (9);
-  EXPECT_EQ (h->GetOwner (), "andy");
-  h->SetOwner ("domob");
+  ExpectMoving ({{9, true}});
 }
 
 TEST_F (CharacterUpdateTests, RepeatedIds)
@@ -2674,33 +2618,6 @@ TEST_F (MobileRefiningMoveTests, BeforeDrop)
   EXPECT_EQ (GetLoot ()->GetInventory ().GetFungibleCount ("test ore"), 14);
 }
 
-TEST_F (MobileRefiningMoveTests, BeforeTransfer)
-{
-  /* Refining is done before a transfer of the character in the same
-     update, so that it is paid for by the original owner.  */
-
-  accounts.CreateNew ("andy")->SetFaction (Faction::RED);
-  accounts.GetByName ("andy")->AddBalance (100);
-
-  Process (R"([
-    {
-      "name": "domob",
-      "move": {"c":
-        {
-          "id": 1,
-          "send": "andy",
-          "ref": {"i": "test ore", "n": 12}
-        }
-      }
-    }
-  ])");
-
-  ExpectCharacterOwners ({{1, "andy"}});
-  EXPECT_EQ (accounts.GetByName ("domob")->GetBalance (), 80);
-  EXPECT_EQ (accounts.GetByName ("andy")->GetBalance (), 100);
-  EXPECT_EQ (GetTest ()->GetInventory ().GetFungibleCount ("bar"), 4);
-}
-
 /* ************************************************************************** */
 
 class DropPickupMoveTests : public CharacterUpdateTests
@@ -3041,50 +2958,6 @@ TEST_F (DropPickupMoveTests, InBuilding)
   ExpectInventoryItems (GetTest ()->GetInventory (), {
     {"bar", 3},
     {"foo", 25},
-  });
-}
-
-TEST_F (DropPickupMoveTests, InBuildingBeforeTransfer)
-{
-  /* Drop and pickup inside a building are done before a transfer of
-     the character in the same update, so that they use the building
-     inventory of the original owner.  */
-
-  accounts.CreateNew ("andy")->SetFaction (Faction::RED);
-
-  auto b = buildings.CreateNew ("checkmark", "", Faction::ANCIENT);
-  const auto bId = b->GetId ();
-  b.reset ();
-
-  GetTest ()->SetBuildingId (bId);
-
-  SetInventoryItems (inv.Get (bId, "domob")->GetInventory (), {{"bar", 2}});
-  SetInventoryItems (inv.Get (bId, "andy")->GetInventory (), {{"bar", 2}});
-  SetInventoryItems (GetTest ()->GetInventory (), {{"foo", 5}});
-
-  Process (R"([
-    {
-      "name": "domob",
-      "move": {"c":
-        {
-          "id": 1,
-          "send": "andy",
-          "drop": {"f": {"foo": 5}},
-          "pu": {"f": {"bar": 2}}
-        }
-      }
-    }
-  ])");
-
-  ExpectCharacterOwners ({{1, "andy"}});
-  ExpectInventoryItems (inv.Get (bId, "domob")->GetInventory (), {
-    {"foo", 5},
-  });
-  ExpectInventoryItems (inv.Get (bId, "andy")->GetInventory (), {
-    {"bar", 2},
-  });
-  ExpectInventoryItems (GetTest ()->GetInventory (), {
-    {"bar", 2},
   });
 }
 

@@ -44,7 +44,6 @@ class CharacterLimitTest (PXTest):
 
   def run (self):
     self.initAccount ("domob", "r")
-    self.initAccount ("other", "r")
     self.generate (1)
 
     self.mainLogger.info ("Creating characters to the limit...")
@@ -54,12 +53,8 @@ class CharacterLimitTest (PXTest):
 
     self.mainLogger.info ("Extra characters are not possible...")
     self.createCharacters ("domob", LIMIT)
-    self.createCharacters ("other")
-    self.generate (1)
-    self.getCharacters ()["other"].sendMove ({"send": "domob"})
     self.generate (1)
     self.assertEqual (self.countForOwner ("domob"), LIMIT)
-    self.assertEqual (self.countForOwner ("other"), 1)
 
     self.mainLogger.info ("Killing some characters...")
     self.initAccount ("attacker", "g")
@@ -79,11 +74,9 @@ class CharacterLimitTest (PXTest):
     self.assertEqual (self.countForOwner ("domob"), LIMIT - 2)
 
     self.mainLogger.info ("Limit should be relaxed now...")
-    self.createCharacters ("domob")
-    self.getCharacters ()["other"].sendMove ({"send": "domob"})
+    self.createCharacters ("domob", 3)
     self.generate (1)
     self.assertEqual (self.countForOwner ("domob"), LIMIT)
-    self.assertEqual (self.countForOwner ("other"), 0)
 
 if __name__ == "__main__":
   CharacterLimitTest ().main ()

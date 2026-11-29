@@ -1497,46 +1497,6 @@ MaybeSetCharacterSpeed (Character& c, const Json::Value& upd)
 } // anonymous namespace
 
 void
-MoveProcessor::MaybeTransferCharacter (Character& c, const Json::Value& upd)
-{
-  CHECK (upd.isObject ());
-  const auto& sendToVal = upd["send"];
-  if (!sendToVal.isString ())
-    return;
-  const std::string sendTo = sendToVal.asString ();
-
-  if (characters.CountForOwner (sendTo)
-        >= ctx.RoConfig ()->params ().character_limit ())
-    {
-      LOG (WARNING)
-          << "Account " << sendTo << " already has the maximum number of"
-          << " characters, can't receive character " << c.GetId ();
-      return;
-    }
-
-  const auto a = accounts.GetByName (sendTo);
-  if (a == nullptr || !a->IsInitialised ())
-    {
-      LOG (WARNING)
-          << "Can't send character " << c.GetId ()
-          << " to uninitialised account " << sendTo;
-      return;
-    }
-  if (a->GetFaction () != c.GetFaction ())
-    {
-      LOG (WARNING)
-          << "Can't send character " << c.GetId ()
-          << " to account " << sendTo << " of different faction";
-      return;
-    }
-
-  VLOG (1)
-      << "Sending character " << c.GetId ()
-      << " from " << c.GetOwner () << " to " << sendTo;
-  c.SetOwner (sendTo);
-}
-
-void
 MoveProcessor::MaybeSetCharacterWaypoints (Character& c, const Json::Value& upd)
 {
   std::vector<HexCoord> wp;
@@ -1987,10 +1947,6 @@ MoveProcessor::PerformCharacterUpdate (Character& c, const Json::Value& upd)
      than allowing to exit & enter again in the same move.  */
   MaybeEnterBuilding (c, upd);
   MaybeExitBuilding (c, upd);
-
-  /* The transfer is done after all other updates, so that they are still
-     done by (and e.g. paid for by) the account that sent the move.  */
-  MaybeTransferCharacter (c, upd);
 }
 
 void
