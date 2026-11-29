@@ -21,9 +21,11 @@ safe_zones:
     faction: "b"
   }
 
-# No-combat zones around the ancient obelisks (the only neutral
-# initial buildings).
+# No-combat zones around the ancient obelisks and the two smaller ancient
+# buildings (the neutral initial buildings).
 
 safe_zones: { centre: { x: -125 y: 810 } radius: 30 }
 safe_zones: { centre: { x: -1301 y: 902 } radius: 30 }
 safe_zones: { centre: { x: -637 y: -291 } radius: 30 }
+safe_zones: { centre: { x: -1240 y: -1407 } radius: 22 }
+safe_zones: { centre: { x: 3280 y: -426 } radius: 22 }
