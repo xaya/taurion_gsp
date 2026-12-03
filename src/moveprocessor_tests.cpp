@@ -4068,10 +4068,12 @@ TEST_F (GodModeTests, TeleportKeepsStateConsistent)
   auto c = tbl.CreateNew ("domob", Faction::RED);
   const auto id = c->GetId ();
   ASSERT_EQ (id, 1);
-  proto::TargetId target;
-  target.set_type (proto::TargetId::TYPE_CHARACTER);
-  target.set_id (42);
-  c->SetTarget (target);
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets targets;
+  auto* target = targets.add_attacks ();
+  target->set_type (proto::TargetId::TYPE_CHARACTER);
+  target->set_id (42);
+  c->SetTargets (targets);
   c->SetFriendlyTargets (true);
   c.reset ();
 
@@ -4094,7 +4096,7 @@ TEST_F (GodModeTests, TeleportKeepsStateConsistent)
   teleport (HexCoord (5, -42));
   EXPECT_FALSE (dyn.HasVehicle (HexCoord (0, 0)));
   EXPECT_TRUE (dyn.HasVehicle (HexCoord (5, -42)));
-  EXPECT_TRUE (tbl.GetById (id)->HasTarget ());
+  EXPECT_TRUE (tbl.GetById (id)->HasTargets ());
   EXPECT_TRUE (tbl.GetById (id)->HasFriendlyTargets ());
 
   /* A position off the map is invalid.  */
@@ -4106,7 +4108,7 @@ TEST_F (GodModeTests, TeleportKeepsStateConsistent)
   EXPECT_FALSE (dyn.HasVehicle (HexCoord (5, -42)));
   EXPECT_TRUE (dyn.HasVehicle (noCombat));
   EXPECT_EQ (tbl.GetById (id)->GetPosition (), noCombat);
-  EXPECT_FALSE (tbl.GetById (id)->HasTarget ());
+  EXPECT_FALSE (tbl.GetById (id)->HasTargets ());
   EXPECT_FALSE (tbl.GetById (id)->HasFriendlyTargets ());
 
   /* A character inside a building can be teleported out of it.  */

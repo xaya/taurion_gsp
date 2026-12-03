@@ -118,6 +118,33 @@ ModifiedRange (const CombatModifier& mod, const HexCoord::IntT base)
   return std::max<int64_t> (mod.range (base), -1);
 }
 
+/**
+ * Returns how far an attack reaches with the fighter's range modifier:  its
+ * range, or its area if it is centred on the fighter (as for the attack
+ * range of the fighter).
+ */
+HexCoord::IntT
+AttackReach (const CombatModifier& mod, const proto::Attack& attack)
+{
+  if (attack.has_range ())
+    return ModifiedRange (mod, attack.range ());
+
+  CHECK (attack.has_area ());
+  return ModifiedRange (mod, attack.area ());
+}
+
+/**
+ * Returns the target of the attack with the given index, or null if it
+ * has none.
+ */
+const proto::TargetId*
+AttackTarget (const proto::AttackTargets& targets, const int index)
+{
+  if (index >= targets.attacks_size () || !targets.attacks (index).has_id ())
+    return nullptr;
+  return &targets.attacks (index);
+}
+
 } // anonymous namespace
 
 TargetKey::TargetKey (const proto::TargetId& id)
@@ -194,11 +221,13 @@ private:
   const Context& ctx;
 
   /**
-   * Runs target finding for the normal attacks, setting (or clearing)
-   * the target field in the result.
+   * Prepares the targets of the normal attacks in the result.  Attacks that
+   * stay locked on to their target get it set already.  For the others, this
+   * only fills in the closest targets and which attacks pick from them; the
+   * random picks themselves are done later, in Finalise.
    */
-  void SelectNormalTarget (const CombatModifier& mod,
-                           TargetingResult& res) const;
+  void PrepareNormalTargets (const CombatModifier& mod,
+                             TargetingResult& res) const;
 
   /**
    * Runs target finding for friendlies in range of a friendly attack, if any.
@@ -208,15 +237,16 @@ private:
                               TargetingResult& res) const;
 
   /**
-   * Runs target selection for one fighter entity.  This does most of the
-   * processing, but does not modify the handle.  Instead it returns
-   * the associated TargetingResult.
+   * Prepares target selection for one fighter entity:  everything except
+   * the random picks, which Finalise makes.  This does not modify the
+   * handle.  Instead it returns the associated TargetingResult.
    */
-  TargetingResult SelectTarget (FighterTable::Handle f);
+  TargetingResult PrepareTargets (FighterTable::Handle f) const;
 
   /**
-   * Applies changes specified in a TargetingResult to the contained handle,
-   * and then destroys (writes to the database) the handle.
+   * Makes the random picks prepared in a TargetingResult, applies the changes
+   * to the contained handle, and then destroys (writes to the database) the
+   * handle.
    */
   void Finalise (TargetingResult res);
 
@@ -254,10 +284,24 @@ struct TargetFindingProcessor::TargetingResult
   TargetKey id;
 
   /**
-   * Array of closest enemy targets found, if any.  From this list, we will
-   * randomly pick one as "the" target.
+   * The new targets of the attacks, with one entry per attack (or none for a
+   * fighter in a no-combat zone).  Those that keep their target have it set
+   * already, the others none yet.
    */
-  std::vector<proto::TargetId> enemyTargets;
+  proto::AttackTargets targets;
+
+  /**
+   * The closest targets within each reach for which an attack needs a new
+   * target, so that attacks with the same reach look them up only once.
+   */
+  std::map<HexCoord::IntT, std::vector<proto::TargetId>> closest;
+
+  /**
+   * The index and reach of each attack that picks a new target at random
+   * from the closest ones in its reach (of which there are some), in the
+   * order of the attacks.
+   */
+  std::vector<std::pair<int, HexCoord::IntT>> picks;
 
   /** Whether or not there is a friendly target in range.  */
   bool hasFriendlyTarget;
@@ -277,33 +321,51 @@ struct TargetFindingProcessor::TargetingResult
 };
 
 void
-TargetFindingProcessor::SelectNormalTarget (const CombatModifier& mod,
-                                            TargetingResult& res) const
+TargetFindingProcessor::PrepareNormalTargets (const CombatModifier& mod,
+                                              TargetingResult& res) const
 {
-  CHECK (res.enemyTargets.empty ());
+  CHECK_EQ (res.targets.attacks_size (), 0);
   const HexCoord pos = res.f->GetCombatPosition ();
+  const Faction faction = res.f->GetFaction ();
+  const bool mentecon = res.f->GetEffects ().mentecon ();
+  const auto& old = res.f->GetTargets ();
 
-  HexCoord::IntT range = res.f->GetAttackRange (false);
-  if (range == CombatEntity::NO_ATTACKS)
+  const auto& cd = res.f->GetCombatData ();
+  for (int i = 0; i < cd.attacks_size (); ++i)
     {
-      VLOG (1) << "Fighter at " << pos << " has no attacks";
-      return;
+      auto& target = *res.targets.add_attacks ();
+      const auto& attack = cd.attacks (i);
+      if (attack.friendlies ())
+        continue;
+      const HexCoord::IntT reach = AttackReach (mod, attack);
+
+      /* Each attack stays locked on to its target for as long as that is in
+         its reach and could still be attacked.  Only otherwise, or while the
+         fighter is confused by mentecon, it picks a new one at random from
+         the closest of what TargetsInRange with enemies would return.  */
+      const auto* cur = AttackTarget (old, i);
+      if (!mentecon && cur != nullptr
+            && targets.IsInRange (*cur, pos, reach, faction, true, false))
+        {
+          VLOG (1) << "Attack " << i << " at " << pos << " keeps its target";
+          target = *cur;
+          continue;
+        }
+
+      auto mit = res.closest.find (reach);
+      if (mit == res.closest.end ())
+        {
+          auto found = targets.FindClosest (pos, reach, faction, true,
+                                            mentecon, res.f->GetIdAsTarget ());
+          mit = res.closest.emplace (reach, std::move (found)).first;
+        }
+
+      VLOG (1)
+          << "Found " << mit->second.size ()
+          << " targets in closest range of attack " << i << " around " << pos;
+      if (!mit->second.empty ())
+        res.picks.emplace_back (i, reach);
     }
-  CHECK_GE (range, 0);
-  range = ModifiedRange (mod, range);
-
-  /* The closest of what TargetsInRange with enemies would return.  */
-  res.enemyTargets
-      = targets.FindClosest (pos, range, res.f->GetFaction (), true,
-                             res.f->GetEffects ().mentecon (),
-                             res.f->GetIdAsTarget ());
-
-  if (res.enemyTargets.empty ())
-    VLOG (1) << "Found no targets around " << pos;
-  else
-    VLOG (1)
-        << "Found " << res.enemyTargets.size ()
-        << " targets in closest range around " << pos;
 }
 
 void
@@ -336,7 +398,7 @@ TargetFindingProcessor::SelectFriendlyTargets (const CombatModifier& mod,
 }
 
 TargetFindingProcessor::TargetingResult
-TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
+TargetFindingProcessor::PrepareTargets (FighterTable::Handle f) const
 {
   TargetingResult res(std::move (f));
 
@@ -345,7 +407,6 @@ TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
       VLOG (1)
           << "Not selecting targets for fighter in no-combat zone:\n"
           << res.f->GetIdAsTarget ().DebugString ();
-      CHECK (res.enemyTargets.empty ());
       res.hasFriendlyTarget = false;
       return res;
     }
@@ -353,7 +414,7 @@ TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
   CombatModifier mod;
   ComputeModifier (*res.f, mod);
 
-  SelectNormalTarget (mod, res);
+  PrepareNormalTargets (mod, res);
   SelectFriendlyTargets (mod, res);
 
   return res;
@@ -362,14 +423,15 @@ TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
 void
 TargetFindingProcessor::Finalise (TargetingResult res)
 {
-  if (res.enemyTargets.empty ())
-    res.f->ClearTarget ();
-  else
+  /* Each attack picks its new target independently, in their order.  */
+  for (const auto& p : res.picks)
     {
-      const unsigned ind = rnd.NextInt (res.enemyTargets.size ());
-      res.f->SetTarget (res.enemyTargets[ind]);
+      const auto& candidates = res.closest.at (p.second);
+      const unsigned ind = rnd.NextInt (candidates.size ());
+      *res.targets.mutable_attacks (p.first) = candidates[ind];
     }
 
+  res.f->SetTargets (res.targets);
   res.f->SetFriendlyTargets (res.hasFriendlyTarget);
 }
 
@@ -378,7 +440,7 @@ TargetFindingProcessor::ProcessAll ()
 {
   fighters.ProcessWithAttacks ([this] (FighterTable::Handle f)
     {
-      Finalise (SelectTarget (std::move (f)));
+      Finalise (PrepareTargets (std::move (f)));
     });
 }
 
@@ -544,7 +606,7 @@ private:
   void ApplyEffects (const proto::Attack& attack, const CombatEntity& target);
 
   /**
-   * Deals damage for one fighter with a target to the respective target
+   * Deals damage for one fighter with targets to the targets of its attacks
    * (or any AoE targets).  Only processes attacks with gain_hp equal to
    * the argument value passed in.
    */
@@ -834,29 +896,11 @@ DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
   CHECK (!ctx.Map ().SafeZones ().IsNoCombat (pos));
 
   /* If the fighter has friendly attacks and friendlies in range, it may
-     happen that we get here without it having a proper target.  This needs
+     happen that we get here without it having any target.  This needs
      to be handled fine.  (In this situation, only friendly attacks will need
-     to be processed in the end, which only have area and no range.)
-
-     The stored target may also no longer be a potential target:  a character
-     that founds a building enters it during move processing, before damage.
-     Then the fighter has no target this round (attacks centred on itself
-     still hit), and gets a new one in the next target selection.  */
-  bool hasTarget = false;
-  HexCoord targetPos;
-  HexCoord::IntT targetDist = std::numeric_limits<HexCoord::IntT>::max ();
-  if (f.HasTarget ())
-    {
-      const HexCoord* found = targets.FindPosition (f.GetTarget ());
-      if (found != nullptr)
-        {
-          hasTarget = true;
-          targetPos = *found;
-          targetDist = HexCoord::DistanceL1 (pos, targetPos);
-        }
-    }
-  else
-    CHECK (f.HasFriendlyTargets ());
+     to be processed in the end, which only have area and no range.)  */
+  CHECK (f.HasTargets () || f.HasFriendlyTargets ());
+  const auto& attackTargets = f.GetTargets ();
 
   const auto& mod = modifiers.at (f.GetIdAsTarget ());
 
@@ -871,8 +915,10 @@ DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
                                           });
   size_t areaIndex = 0;
 
-  for (const auto& attack : cd.attacks ())
+  for (int i = 0; i < cd.attacks_size (); ++i)
     {
+      const auto& attack = cd.attacks (i);
+
       size_t areaLimit = maxAreaTargets;
       if (attack.has_area ()
             && maxAreaTargetsPerFighter != TargetFinder::NO_LIMIT)
@@ -889,15 +935,26 @@ DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
       if (attack.gain_hp () != forGainHp)
         continue;
 
-      /* If this is not a centred-on-attacker AoE attack, check that
-         the target is actually within range of this attack (and that
-         we actually have a target).  */
+      /* If this is not a centred-on-attacker AoE attack, check that it has
+         a target and that this is actually within its range.
+
+         The stored target may also no longer be a potential target:
+         a character that founds a building enters it during move processing,
+         before damage.  Then the attack has no target this round, and gets
+         a new one in the next target selection.  */
+      const proto::TargetId* target = nullptr;
+      HexCoord targetPos;
       if (attack.has_range ())
         {
-          if (!hasTarget)
+          target = AttackTarget (attackTargets, i);
+          if (target == nullptr)
             continue;
-          if (targetDist > ModifiedRange (mod, attack.range ()))
+          const HexCoord* found = targets.FindPosition (*target);
+          if (found == nullptr
+                || HexCoord::DistanceL1 (pos, *found)
+                      > ModifiedRange (mod, attack.range ()))
             continue;
+          targetPos = *found;
         }
 
       unsigned dmg = 0;
@@ -906,15 +963,7 @@ DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
 
       if (attack.has_area ())
         {
-          HexCoord centre;
-          if (attack.has_range ())
-            {
-              CHECK (hasTarget);
-              centre = targetPos;
-            }
-          else
-            centre = pos;
-
+          const HexCoord centre = attack.has_range () ? targetPos : pos;
           const auto inArea = TargetsInRange (targets, f, centre,
                                               ModifiedRange (mod,
                                                              attack.area ()),
@@ -929,7 +978,7 @@ DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
         }
       else
         {
-          CHECK (hasTarget);
+          CHECK (target != nullptr);
           CHECK (!attack.friendlies ());
 
           /* A target that founded a building between superblocks may also
@@ -939,7 +988,7 @@ DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
           if (ctx.Map ().SafeZones ().IsNoCombat (targetPos))
             continue;
 
-          auto& t = Get (TargetKey (f.GetTarget ()));
+          auto& t = Get (TargetKey (*target));
           ApplyDamage (dmg, f, attack, mod, t, newDead);
           ApplyEffects (attack, t);
         }

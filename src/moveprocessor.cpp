@@ -2040,7 +2040,7 @@ MaybeGodTeleport (CharacterTable& tbl, DynObstacles& dyn, const Context& ctx,
          and the damage step relies on that.  */
       if (ctx.Map ().SafeZones ().IsNoCombat (target))
         {
-          c->ClearTarget ();
+          c->ClearTargets ();
           c->SetFriendlyTargets (false);
         }
     }

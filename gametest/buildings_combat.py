@@ -35,8 +35,8 @@ class BuildingsCombatTest (PXTest):
     self.assertEqual (b.getFaction (), "a")
     self.moveCharactersTo ({"domob": b.getCentre ()})
     self.generate (3)
-    assert "target" not in self.getCharacters ()["domob"].data["combat"]
-    assert "target" not in self.getBuildings ()[ancientBuilding].data["combat"]
+    self.assertEqual (self.getCharacters ()["domob"].getTargets (), [])
+    self.assertEqual (self.getBuildings ()[ancientBuilding].getTargets (), [])
 
     self.mainLogger.info ("Placing a turret...")
     self.generate (1)

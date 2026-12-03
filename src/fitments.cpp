@@ -301,6 +301,10 @@ DeriveCharacterStats (Character& c, const Context& ctx)
       << "Character " << c.GetId ()
       << " is in non-vehicle: " << c.GetProto ().vehicle ();
 
+  /* The targets belong to the attacks that are replaced.  */
+  c.ClearTargets ();
+  c.SetFriendlyTargets (false);
+
   InitCharacterStats (c, vehicleItemData.vehicle ());
   ApplyFitments (c, ctx);
 

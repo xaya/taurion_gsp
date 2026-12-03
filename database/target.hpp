@@ -148,6 +148,16 @@ public:
       const;
 
   /**
+   * Returns true if FindInRange with these arguments (excluding nothing and
+   * without a limit) would return the given target.  This looks up the
+   * target's position and then the targets on that tile instead of searching
+   * the whole area, so it is a fast check whether it is still attackable.
+   */
+  bool IsInRange (const proto::TargetId& id, const HexCoord& centre,
+                  HexCoord::IntT l1range, Faction faction,
+                  bool enemies, bool friendlies) const;
+
+  /**
    * Returns the position of a target, or null if it is not a potential target
    * (e.g. an ancient building or a character inside a building).  Targets
    * that queries ignore have a position as well.

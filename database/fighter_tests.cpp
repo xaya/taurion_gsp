@@ -189,15 +189,17 @@ TEST_F (FighterTableTests, ProcessWithTarget)
 
   auto c = characters.CreateNew ("domob", Faction::RED);
   const auto idChar = c->GetId ();
-  proto::TargetId t;
-  t.set_id (5);
-  c->SetTarget (t);
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (5);
+  c->SetTargets (t);
   c.reset ();
 
   auto b = buildings.CreateNew ("checkmark", "domob", Faction::RED);
   const auto idBuilding = b->GetId ();
-  t.set_id (42);
-  b->SetTarget (t);
+  b->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  t.mutable_attacks (0)->set_id (42);
+  b->SetTargets (t);
   b.reset ();
 
   c = characters.CreateNew ("daniel", Faction::RED);

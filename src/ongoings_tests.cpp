@@ -340,6 +340,12 @@ TEST_F (OngoingsTests, BuildingConstruction)
   const auto bId = b->GetId ();
   b->MutableProto ().set_foundation (true);
   b->MutableHP ().set_armour (1);
+  /* The finished building has no attacks, so the targets must be cleared.  */
+  b->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  b->SetTargets (t);
+  b->SetFriendlyTargets (true);
   Inventory cInv(*b->MutableProto ().mutable_construction_inventory ());
   cInv.AddFungibleCount ("foo", 5);
   cInv.AddFungibleCount ("bar", 42);
@@ -362,6 +368,8 @@ TEST_F (OngoingsTests, BuildingConstruction)
   EXPECT_FALSE (b->GetProto ().has_construction_inventory ());
   EXPECT_EQ (b->GetProto ().age_data ().finished_height (), 10);
   EXPECT_EQ (b->GetHP ().armour (), 100);
+  EXPECT_FALSE (b->HasTargets ());
+  EXPECT_FALSE (b->HasFriendlyTargets ());
   EXPECT_EQ (inv->GetInventory ().GetFungibleCount ("foo"), 2);
   EXPECT_EQ (inv->GetInventory ().GetFungibleCount ("bar"), 42);
   EXPECT_EQ (inv->GetInventory ().GetFungibleCount ("zerospace"), 0);

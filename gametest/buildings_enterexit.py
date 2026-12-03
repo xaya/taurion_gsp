@@ -76,17 +76,17 @@ class BuildingsEnterExitTest (PXTest):
     })
 
     chars = self.getCharacters ()
-    self.assertEqual (chars["andy"].data["combat"]["target"]["id"],
+    self.assertEqual (chars["andy"].getTargets ()[0]["id"],
                       chars["domob"].getId ())
-    self.assertEqual (chars["domob"].data["combat"]["target"]["id"],
+    self.assertEqual (chars["domob"].getTargets ()[0]["id"],
                       chars["andy"].getId ())
 
     chars["andy"].sendMove ({"eb": building})
     self.generate (1)
     chars = self.getCharacters ()
     self.assertEqual (chars["andy"].isInBuilding (), True)
-    assert "target" not in chars["andy"].data["combat"]
-    assert "target" not in chars["domob"].data["combat"]
+    self.assertEqual (chars["andy"].getTargets (), [])
+    self.assertEqual (chars["domob"].getTargets (), [])
 
     self.testStationGateway ()
     self.testReorg ()

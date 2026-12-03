@@ -284,7 +284,7 @@ CountState (Database& db)
   auto stmt = (*db).Prepare (R"(
     SELECT
       (SELECT COUNT (*) FROM `characters`),
-      (SELECT COUNT (*) FROM `characters` WHERE `target` IS NOT NULL),
+      (SELECT COUNT (*) FROM `characters` WHERE `targets` IS NOT NULL),
       (SELECT COUNT (*) FROM `characters` WHERE `ismoving`)
   )");
   CHECK (stmt.Step ());

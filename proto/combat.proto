@@ -55,6 +55,21 @@ message TargetId
 }
 
 /**
+ * The targets of a fighter's attacks.
+ */
+message AttackTargets
+{
+
+  /**
+   * The target of each attack, in the order of the attacks in the fighter's
+   * combat data.  An entry without id means that the attack has no target.
+   * If no attack has one, there are no entries at all.
+   */
+  repeated TargetId attacks = 1;
+
+}
+
+/**
  * Modifications done to a combat entity's stats due to attacks (e.g.
  * slowing or range reduction).
  */
@@ -97,9 +112,10 @@ message Attack
    * The range of the attack (as L1 distance on our hex grid).  This may be
    * zero in which case it affects only enemies on the same tile.
    *
-   * If the value is missing entirely instead, it implies that there will not
-   * be a concrete "target", which is the case e.g. for AoE effects
-   * around the attacker itself.
+   * If the value is missing entirely instead, the attack hits around the
+   * attacker itself (with its area).  If it is against enemies, it still gets
+   * a target while one is in its area, which makes the fighter deal damage,
+   * but it does not hit around that target.
    */
   optional uint32 range = 1;
 
