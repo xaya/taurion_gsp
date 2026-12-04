@@ -2,6 +2,8 @@ building_types: {
     key: "ancient2"
     value: {
         enter_radius: 56
+        # Everyone docks and leaves at one place next to the building.
+        gateway: { centre: { x: -9 y: 17 } radius: 3 }
         offered_services: {
             refining: true
             armour_repair: true
@@ -11,6 +13,27 @@ building_types: {
             vehicle_construction: true
         }
         shape_tiles: {
+            x: 8 y: -13
+        }
+        shape_tiles: {
+            x: 6 y: -12
+        }
+        shape_tiles: {
+            x: 7 y: -12
+        }
+        shape_tiles: {
+            x: 8 y: -12
+        }
+        shape_tiles: {
+            x: 9 y: -12
+        }
+        shape_tiles: {
+            x: 4 y: -11
+        }
+        shape_tiles: {
+            x: 5 y: -11
+        }
+        shape_tiles: {
             x: 6 y: -11
         }
         shape_tiles: {
@@ -18,6 +41,18 @@ building_types: {
         }
         shape_tiles: {
             x: 8 y: -11
+        }
+        shape_tiles: {
+            x: 9 y: -11
+        }
+        shape_tiles: {
+            x: 2 y: -10
+        }
+        shape_tiles: {
+            x: 3 y: -10
+        }
+        shape_tiles: {
+            x: 4 y: -10
         }
         shape_tiles: {
             x: 5 y: -10
@@ -32,22 +67,19 @@ building_types: {
             x: 8 y: -10
         }
         shape_tiles: {
-            x: -4 y: -9
-        }
-        shape_tiles: {
-            x: -3 y: -9
-        }
-        shape_tiles: {
-            x: -2 y: -9
-        }
-        shape_tiles: {
-            x: -1 y: -9
+            x: 9 y: -10
         }
         shape_tiles: {
             x: 0 y: -9
         }
         shape_tiles: {
             x: 1 y: -9
+        }
+        shape_tiles: {
+            x: 2 y: -9
+        }
+        shape_tiles: {
+            x: 3 y: -9
         }
         shape_tiles: {
             x: 4 y: -9
@@ -68,18 +100,6 @@ building_types: {
             x: 9 y: -9
         }
         shape_tiles: {
-            x: 10 y: -9
-        }
-        shape_tiles: {
-            x: -5 y: -8
-        }
-        shape_tiles: {
-            x: -4 y: -8
-        }
-        shape_tiles: {
-            x: -3 y: -8
-        }
-        shape_tiles: {
             x: -2 y: -8
         }
         shape_tiles: {
@@ -90,6 +110,9 @@ building_types: {
         }
         shape_tiles: {
             x: 1 y: -8
+        }
+        shape_tiles: {
+            x: 2 y: -8
         }
         shape_tiles: {
             x: 3 y: -8
@@ -114,12 +137,6 @@ building_types: {
         }
         shape_tiles: {
             x: 10 y: -8
-        }
-        shape_tiles: {
-            x: -6 y: -7
-        }
-        shape_tiles: {
-            x: -5 y: -7
         }
         shape_tiles: {
             x: -4 y: -7
@@ -165,9 +182,6 @@ building_types: {
         }
         shape_tiles: {
             x: 10 y: -7
-        }
-        shape_tiles: {
-            x: 11 y: -7
         }
         shape_tiles: {
             x: -6 y: -6
@@ -221,7 +235,10 @@ building_types: {
             x: 10 y: -6
         }
         shape_tiles: {
-            x: 11 y: -6
+            x: -8 y: -5
+        }
+        shape_tiles: {
+            x: -7 y: -5
         }
         shape_tiles: {
             x: -6 y: -5
@@ -275,16 +292,10 @@ building_types: {
             x: 10 y: -5
         }
         shape_tiles: {
-            x: 11 y: -5
+            x: -8 y: -4
         }
         shape_tiles: {
-            x: 12 y: -5
-        }
-        shape_tiles: {
-            x: 13 y: -5
-        }
-        shape_tiles: {
-            x: 14 y: -5
+            x: -7 y: -4
         }
         shape_tiles: {
             x: -6 y: -4
@@ -338,16 +349,10 @@ building_types: {
             x: 10 y: -4
         }
         shape_tiles: {
-            x: 11 y: -4
+            x: -9 y: -3
         }
         shape_tiles: {
-            x: 12 y: -4
-        }
-        shape_tiles: {
-            x: 13 y: -4
-        }
-        shape_tiles: {
-            x: 14 y: -4
+            x: -8 y: -3
         }
         shape_tiles: {
             x: -7 y: -3
@@ -404,16 +409,7 @@ building_types: {
             x: 10 y: -3
         }
         shape_tiles: {
-            x: 11 y: -3
-        }
-        shape_tiles: {
-            x: 12 y: -3
-        }
-        shape_tiles: {
-            x: 13 y: -3
-        }
-        shape_tiles: {
-            x: 14 y: -3
+            x: -9 y: -2
         }
         shape_tiles: {
             x: -8 y: -2
@@ -471,15 +467,6 @@ building_types: {
         }
         shape_tiles: {
             x: 10 y: -2
-        }
-        shape_tiles: {
-            x: 11 y: -2
-        }
-        shape_tiles: {
-            x: 12 y: -2
-        }
-        shape_tiles: {
-            x: 13 y: -2
         }
         shape_tiles: {
             x: -9 y: -1
@@ -542,15 +529,6 @@ building_types: {
             x: 10 y: -1
         }
         shape_tiles: {
-            x: 11 y: -1
-        }
-        shape_tiles: {
-            x: 12 y: -1
-        }
-        shape_tiles: {
-            x: -10 y: 0
-        }
-        shape_tiles: {
             x: -9 y: 0
         }
         shape_tiles: {
@@ -608,9 +586,6 @@ building_types: {
             x: 9 y: 0
         }
         shape_tiles: {
-            x: -10 y: 1
-        }
-        shape_tiles: {
             x: -9 y: 1
         }
         shape_tiles: {
@@ -663,15 +638,6 @@ building_types: {
         }
         shape_tiles: {
             x: 8 y: 1
-        }
-        shape_tiles: {
-            x: 9 y: 1
-        }
-        shape_tiles: {
-            x: 10 y: 1
-        }
-        shape_tiles: {
-            x: 11 y: 1
         }
         shape_tiles: {
             x: -10 y: 2
@@ -731,15 +697,6 @@ building_types: {
             x: 8 y: 2
         }
         shape_tiles: {
-            x: 9 y: 2
-        }
-        shape_tiles: {
-            x: 10 y: 2
-        }
-        shape_tiles: {
-            x: 11 y: 2
-        }
-        shape_tiles: {
             x: -10 y: 3
         }
         shape_tiles: {
@@ -794,18 +751,6 @@ building_types: {
             x: 7 y: 3
         }
         shape_tiles: {
-            x: 8 y: 3
-        }
-        shape_tiles: {
-            x: 9 y: 3
-        }
-        shape_tiles: {
-            x: 10 y: 3
-        }
-        shape_tiles: {
-            x: 11 y: 3
-        }
-        shape_tiles: {
             x: -10 y: 4
         }
         shape_tiles: {
@@ -855,21 +800,6 @@ building_types: {
         }
         shape_tiles: {
             x: 6 y: 4
-        }
-        shape_tiles: {
-            x: 7 y: 4
-        }
-        shape_tiles: {
-            x: 8 y: 4
-        }
-        shape_tiles: {
-            x: 9 y: 4
-        }
-        shape_tiles: {
-            x: 10 y: 4
-        }
-        shape_tiles: {
-            x: -11 y: 5
         }
         shape_tiles: {
             x: -10 y: 5
@@ -923,21 +853,6 @@ building_types: {
             x: 6 y: 5
         }
         shape_tiles: {
-            x: 7 y: 5
-        }
-        shape_tiles: {
-            x: 8 y: 5
-        }
-        shape_tiles: {
-            x: 9 y: 5
-        }
-        shape_tiles: {
-            x: -12 y: 6
-        }
-        shape_tiles: {
-            x: -11 y: 6
-        }
-        shape_tiles: {
             x: -10 y: 6
         }
         shape_tiles: {
@@ -986,15 +901,6 @@ building_types: {
             x: 5 y: 6
         }
         shape_tiles: {
-            x: -13 y: 7
-        }
-        shape_tiles: {
-            x: -12 y: 7
-        }
-        shape_tiles: {
-            x: -11 y: 7
-        }
-        shape_tiles: {
             x: -10 y: 7
         }
         shape_tiles: {
@@ -1040,15 +946,6 @@ building_types: {
             x: 4 y: 7
         }
         shape_tiles: {
-            x: -13 y: 8
-        }
-        shape_tiles: {
-            x: -12 y: 8
-        }
-        shape_tiles: {
-            x: -11 y: 8
-        }
-        shape_tiles: {
             x: -10 y: 8
         }
         shape_tiles: {
@@ -1059,6 +956,9 @@ building_types: {
         }
         shape_tiles: {
             x: -7 y: 8
+        }
+        shape_tiles: {
+            x: -6 y: 8
         }
         shape_tiles: {
             x: -5 y: 8
@@ -1085,13 +985,10 @@ building_types: {
             x: 2 y: 8
         }
         shape_tiles: {
-            x: -13 y: 9
+            x: 3 y: 8
         }
         shape_tiles: {
-            x: -12 y: 9
-        }
-        shape_tiles: {
-            x: -11 y: 9
+            x: 4 y: 8
         }
         shape_tiles: {
             x: -10 y: 9
@@ -1101,6 +998,12 @@ building_types: {
         }
         shape_tiles: {
             x: -8 y: 9
+        }
+        shape_tiles: {
+            x: -7 y: 9
+        }
+        shape_tiles: {
+            x: -6 y: 9
         }
         shape_tiles: {
             x: -5 y: 9
@@ -1124,6 +1027,21 @@ building_types: {
             x: 1 y: 9
         }
         shape_tiles: {
+            x: 2 y: 9
+        }
+        shape_tiles: {
+            x: 3 y: 9
+        }
+        shape_tiles: {
+            x: -8 y: 10
+        }
+        shape_tiles: {
+            x: -7 y: 10
+        }
+        shape_tiles: {
+            x: -6 y: 10
+        }
+        shape_tiles: {
             x: -5 y: 10
         }
         shape_tiles: {
@@ -1136,6 +1054,18 @@ building_types: {
             x: -2 y: 10
         }
         shape_tiles: {
+            x: -1 y: 10
+        }
+        shape_tiles: {
+            x: 0 y: 10
+        }
+        shape_tiles: {
+            x: 1 y: 10
+        }
+        shape_tiles: {
+            x: -6 y: 11
+        }
+        shape_tiles: {
             x: -5 y: 11
         }
         shape_tiles: {
@@ -1143,6 +1073,18 @@ building_types: {
         }
         shape_tiles: {
             x: -3 y: 11
+        }
+        shape_tiles: {
+            x: -2 y: 11
+        }
+        shape_tiles: {
+            x: -1 y: 11
+        }
+        shape_tiles: {
+            x: -4 y: 12
+        }
+        shape_tiles: {
+            x: -3 y: 12
         }
     }
 }
