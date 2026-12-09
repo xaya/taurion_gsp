@@ -185,7 +185,7 @@ TEST_F (ChangedKeysTests, DataShownWithOtherEntities)
 
   Block ([this] ()
     {
-      DamageLists (db, height).AddEntry (5, 6);
+      DamageLists (db, height, 1).AddEntry (5, 6);
       BuildingInventoriesTable (db).Get (7, "andy")
           ->GetInventory ().AddFungibleCount ("foo", 1);
 
