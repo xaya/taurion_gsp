@@ -142,24 +142,28 @@ TEST_F (BuildingTests, CombatFields)
 
   h = tbl.GetById (id);
   EXPECT_EQ (h->GetRegenData ().regeneration_mhp ().shield (), 42);
-  EXPECT_FALSE (h->HasTarget ());
+  EXPECT_FALSE (h->HasTargets ());
   EXPECT_FALSE (h->HasFriendlyTargets ());
-  proto::TargetId t;
-  t.set_id (50);
-  h->SetTarget (t);
+  /* The second attack is friendly and has no target.  */
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (50);
+  t.add_attacks ();
+  h->SetTargets (t);
   h->SetFriendlyTargets (true);
   h.reset ();
 
   h = tbl.GetById (id);
-  ASSERT_TRUE (h->HasTarget ());
-  EXPECT_EQ (h->GetTarget ().id (), 50);
+  ASSERT_TRUE (h->HasTargets ());
+  ASSERT_EQ (h->GetTargets ().attacks_size (), 2);
+  EXPECT_EQ (h->GetTargets ().attacks (0).id (), 50);
+  EXPECT_FALSE (h->GetTargets ().attacks (1).has_id ());
   EXPECT_TRUE (h->HasFriendlyTargets ());
-  h->ClearTarget ();
+  h->ClearTargets ();
   h->SetFriendlyTargets (false);
   h.reset ();
 
   h = tbl.GetById (id);
-  EXPECT_FALSE (h->HasTarget ());
+  EXPECT_FALSE (h->HasTargets ());
   EXPECT_FALSE (h->HasFriendlyTargets ());
 }
 
@@ -180,6 +184,27 @@ TEST_F (BuildingTests, CombatEffects)
 }
 
 /* ************************************************************************** */
+
+#ifdef ENABLE_SLOW_ASSERTS
+
+TEST_F (BuildingTests, TargetsMatchAttacks)
+{
+  auto h = tbl.CreateNew ("turret", "domob", Faction::RED);
+  auto* cd = h->MutableProto ().mutable_combat_data ();
+  cd->add_attacks ()->set_range (5);
+  cd->add_attacks ()->set_range (5);
+
+  /* There must be either no targets or one entry per attack.  */
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  h->SetTargets (t);
+  EXPECT_DEATH (h.reset (), "attacks_size");
+
+  t.add_attacks ();
+  h->SetTargets (t);
+}
+
+#endif // ENABLE_SLOW_ASSERTS
 
 using BuildingsTableTests = BuildingTests;
 
@@ -250,20 +275,24 @@ TEST_F (BuildingsTableTests, QueryWithTarget)
 {
   auto h = tbl.CreateNew ("turret", "domob", Faction::RED);
   const auto id1 = h->GetId ();
-  proto::TargetId t;
-  t.set_id (5);
-  h->SetTarget (t);
+  h->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (5);
+  h->SetTargets (t);
   h.reset ();
 
-  const auto id2 = tbl.CreateNew ("turret", "andy", Faction::GREEN)->GetId ();
+  h = tbl.CreateNew ("turret", "andy", Faction::GREEN);
+  const auto id2 = h->GetId ();
+  h->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  h.reset ();
 
   auto res = tbl.QueryWithTarget ();
   ASSERT_TRUE (res.Step ());
   EXPECT_EQ (tbl.GetFromResult (res)->GetOwner (), "domob");
   ASSERT_FALSE (res.Step ());
 
-  tbl.GetById (id1)->ClearTarget ();
-  tbl.GetById (id2)->SetTarget (t);
+  tbl.GetById (id1)->ClearTargets ();
+  tbl.GetById (id2)->SetTargets (t);
 
   res = tbl.QueryWithTarget ();
   ASSERT_TRUE (res.Step ());
@@ -271,7 +300,7 @@ TEST_F (BuildingsTableTests, QueryWithTarget)
   ASSERT_FALSE (res.Step ());
 
   tbl.GetById (id1)->SetFriendlyTargets (true);
-  tbl.GetById (id2)->ClearTarget ();
+  tbl.GetById (id2)->ClearTargets ();
 
   res = tbl.QueryWithTarget ();
   ASSERT_TRUE (res.Step ());

@@ -3,6 +3,9 @@
 
 params:
   {
+    # Many tests create several characters for one account.
+    character_limit: 20
+
     prospection_expiry_blocks: 100
 
     bp_copy_cost: 100

@@ -64,9 +64,13 @@ static constexpr unsigned MAX_CHOSEN_SPEED = 1'000'000;
  * The maximum number of waypoints a character can have.  This applies to
  * the waypoints set with a move, and also to the total after extending them.
  * It is consensus relevant, as it makes moves with more waypoints invalid.
- * Paths across the whole map have up to about 1'500 waypoints.
+ * Since each update of a character parses all its waypoints, this bounds the
+ * work for it.  A path with few turns stays well below it even across the
+ * whole map.  Longer lists (e.g. from findpath, up to about 1'500 waypoints
+ * across the map) can be sent in parts while the character moves, as
+ * waypoint extensions once reached waypoints have been removed.
  */
-static constexpr size_t MAX_WAYPOINTS = 10'000;
+static constexpr size_t MAX_WAYPOINTS = 300;
 
 /** Amounts of fungible items.  */
 using FungibleAmountMap = std::map<std::string, Quantity>;
@@ -235,12 +239,13 @@ protected:
 
   /**
    * Parses and verifies a potential waypoint extension for the
-   * character.  If pendingWp is true, we assume that there are already
-   * pending waypoints, which we accept also as "is already moving".
+   * character.  If pendingWp is not null, it holds the character's pending
+   * waypoints (empty for a pending stop), which the extension then applies
+   * to instead of the confirmed ones.
    */
   bool ParseCharacterWaypointExtension (const Character& c,
                                         const Json::Value& upd,
-                                        bool pendingWp,
+                                        const std::vector<HexCoord>* pendingWp,
                                         std::vector<HexCoord>& wp);
 
   /**
@@ -446,12 +451,6 @@ private:
    * new active configuration.
    */
   void HandleRoConfigUpdate (const Json::Value& cmd);
-
-  /**
-   * Transfers the given character if the update JSON contains a request
-   * to do so.
-   */
-  void MaybeTransferCharacter (Character& c, const Json::Value& upd);
 
   /**
    * Sets the character's waypoints if a valid command for starting a move

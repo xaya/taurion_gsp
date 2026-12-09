@@ -303,6 +303,19 @@ TEST_F (CanPlaceBuildingTests, DynObstacle)
   EXPECT_FALSE (CanPlace ("huesli", 0, HexCoord (0, 0)));
 }
 
+TEST_F (CanPlaceBuildingTests, Gateway)
+{
+  /* Only explicit gateways are kept free of buildings, not the enter radius
+     of a building without one.  */
+  const HexCoord offs(-50, -50);
+  tbl.CreateNew ("gated", "", Faction::ANCIENT)->SetCentre (offs);
+
+  EXPECT_FALSE (CanPlace ("huesli", 0, offs + HexCoord (5, 0)));
+  EXPECT_FALSE (CanPlace ("huesli", 0, offs + HexCoord (6, 0)));
+  EXPECT_TRUE (CanPlace ("huesli", 0, offs + HexCoord (7, 0)));
+  EXPECT_TRUE (CanPlace ("huesli", 0, offs + HexCoord (1, 0)));
+}
+
 TEST_F (CanPlaceBuildingTests, MultiRegion)
 {
   const HexCoord pos(0, 0);
@@ -311,6 +324,30 @@ TEST_F (CanPlaceBuildingTests, MultiRegion)
              ctx.Map ().Regions ().GetRegionId (outside));
 
   EXPECT_FALSE (CanPlace ("checkmark", 0, pos));
+}
+
+TEST_F (CanPlaceBuildingTests, ConstructibleBuildings)
+{
+  /* The whole footprint of a building has to be inside one region, so a
+     shape that is too large for the regions of the map could not be placed
+     anywhere.  This verifies that every building players can construct
+     fits onto the real map in each rotation.  */
+  ctx.SetChain (xaya::Chain::MAIN);
+  const HexCoord site(-5, 5);
+
+  unsigned cnt = 0;
+  for (const auto& entry : ctx.RoConfig ()->building_types ())
+    {
+      if (!entry.second.has_construction ())
+        continue;
+      ++cnt;
+
+      for (unsigned rot = 0; rot < 6; ++rot)
+        EXPECT_TRUE (CanPlace (entry.first, rot, site))
+            << entry.first << " with rotation " << rot
+            << " does not fit at " << site;
+    }
+  EXPECT_GT (cnt, 0);
 }
 
 /* ************************************************************************** */
@@ -507,9 +544,10 @@ TEST_F (ProcessEnterBuildingsTests, EnteringEffects)
   auto c = GetCharacter (10);
   c->SetPosition (HexCoord (5, 0));
   c->SetEnterBuilding (1);
-  proto::TargetId t;
-  t.set_id (42);
-  c->SetTarget (t);
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  c->SetTargets (t);
   c->SetFriendlyTargets (true);
   c.reset ();
 
@@ -522,7 +560,7 @@ TEST_F (ProcessEnterBuildingsTests, EnteringEffects)
   ASSERT_TRUE (c->IsInBuilding ());
   EXPECT_EQ (c->GetBuildingId (), 1);
   EXPECT_EQ (c->GetEnterBuilding (), Database::EMPTY_ID);
-  EXPECT_FALSE (c->HasTarget ());
+  EXPECT_FALSE (c->HasTargets ());
   EXPECT_FALSE (c->HasFriendlyTargets ());
   EXPECT_FALSE (dyn->HasVehicle (HexCoord (5, 0)));
   c.reset ();
@@ -574,6 +612,37 @@ TEST_F (ProcessEnterBuildingsTests, MultipleCharacters)
   EXPECT_FALSE (GetCharacter (11)->IsInBuilding ());
   EXPECT_TRUE (GetCharacter (12)->IsInBuilding ());
   EXPECT_TRUE (GetCharacter (13)->IsInBuilding ());
+}
+
+TEST_F (ProcessEnterBuildingsTests, NextToConstructibleBuildings)
+{
+  /* The enter radius is measured from the centre of a building, and for
+     the buildings players can construct it reaches only a little past
+     their shape.  This verifies that a character on any tile next to such
+     a building is close enough to enter it (in any rotation, which does
+     not change the distance to the centre).  */
+  ctx.SetChain (xaya::Chain::MAIN);
+
+  unsigned cnt = 0;
+  for (const auto& entry : ctx.RoConfig ()->building_types ())
+    {
+      if (!entry.second.has_construction ())
+        continue;
+      ++cnt;
+
+      for (const auto& tile : entry.second.shape_tiles ())
+        {
+          const auto c = CoordFromProto (tile);
+          for (const auto& n : c.Neighbours ())
+            {
+              const unsigned dist = HexCoord::DistanceL1 (n, HexCoord ());
+              EXPECT_LE (dist, entry.second.enter_radius ())
+                  << "Tile " << n << " next to " << entry.first
+                  << " is outside the enter radius";
+            }
+        }
+    }
+  EXPECT_GT (cnt, 0);
 }
 
 /* ************************************************************************** */

@@ -33,10 +33,10 @@ template <typename T>
   hp = res.template GetProto<typename T::hp> ();
   regenData = res.template GetProto<typename T::regendata> ();
 
-  if (res.template IsNull<typename T::target> ())
-    target.SetToDefault ();
+  if (res.template IsNull<typename T::targets> ())
+    targets.SetToDefault ();
   else
-    target = res.template GetProto<typename T::target> ();
+    targets = res.template GetProto<typename T::targets> ();
 
   if (res.template IsNull<typename T::attackrange> ())
     oldAttackRange = NO_ATTACKS;

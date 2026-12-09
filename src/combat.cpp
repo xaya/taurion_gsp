@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_map>
 #include <vector>
 
 namespace pxd
@@ -117,6 +118,33 @@ ModifiedRange (const CombatModifier& mod, const HexCoord::IntT base)
   return std::max<int64_t> (mod.range (base), -1);
 }
 
+/**
+ * Returns how far an attack reaches with the fighter's range modifier:  its
+ * range, or its area if it is centred on the fighter (as for the attack
+ * range of the fighter).
+ */
+HexCoord::IntT
+AttackReach (const CombatModifier& mod, const proto::Attack& attack)
+{
+  if (attack.has_range ())
+    return ModifiedRange (mod, attack.range ());
+
+  CHECK (attack.has_area ());
+  return ModifiedRange (mod, attack.area ());
+}
+
+/**
+ * Returns the target of the attack with the given index, or null if it
+ * has none.
+ */
+const proto::TargetId*
+AttackTarget (const proto::AttackTargets& targets, const int index)
+{
+  if (index >= targets.attacks_size () || !targets.attacks (index).has_id ())
+    return nullptr;
+  return &targets.attacks (index);
+}
+
 } // anonymous namespace
 
 TargetKey::TargetKey (const proto::TargetId& id)
@@ -154,33 +182,23 @@ NoCombatZones (const Context& ctx)
 }
 
 /**
- * Wrapper around ProcessL1Targets (of a TargetFinder that ignores no-combat
- * zones), which filters out the fighter itself.  If enemies is true, it will
- * look for enemies and not friendlies; if enemies is false, the other way
- * round.  If the fighter is affected by a mentecon, it will instead just
- * ignore the enemies flag and always look for enemies and friendlies alike.
+ * Returns the targets for an ability of fighter f with the given centre and
+ * range, as found by FindInRange of a TargetFinder that ignores no-combat
+ * zones, without the fighter itself and with the given limit.  If enemies
+ * is true, it will look for enemies and not friendlies; if enemies is false,
+ * the other way round.  If the fighter is affected by a mentecon, it will
+ * instead just ignore the enemies flag and always look for enemies and
+ * friendlies alike.
  */
-void
-ProcessCombatTargets (const TargetFinder& targets, const CombatEntity& f,
-                      const HexCoord& centre, const HexCoord::IntT range,
-                      const bool enemies,
-                      const TargetFinder::ProcessingFcn& cb)
+std::vector<proto::TargetId>
+TargetsInRange (const TargetFinder& targets, const CombatEntity& f,
+                const HexCoord& centre, const HexCoord::IntT range,
+                const bool enemies, const size_t limit)
 {
-  const TargetKey myId(f.GetIdAsTarget ());
-
   const bool mentecon = f.GetEffects ().mentecon ();
-  const bool lookForEnemies = enemies || mentecon;
-  const bool lookForFriendlies = !enemies || mentecon;
-
-  targets.ProcessL1Targets (centre, range, f.GetFaction (),
-                            lookForEnemies, lookForFriendlies,
-    [&] (const HexCoord& c, const proto::TargetId& id)
-    {
-      if (myId == TargetKey (id))
-        return;
-
-      cb (c, id);
-    });
+  return targets.FindInRange (centre, range, f.GetFaction (),
+                              enemies || mentecon, !enemies || mentecon,
+                              f.GetIdAsTarget (), limit);
 }
 
 /**
@@ -203,11 +221,13 @@ private:
   const Context& ctx;
 
   /**
-   * Runs target finding for the normal attacks, setting (or clearing)
-   * the target field in the result.
+   * Prepares the targets of the normal attacks in the result.  Attacks that
+   * stay locked on to their target get it set already.  For the others, this
+   * only fills in the closest targets and which attacks pick from them; the
+   * random picks themselves are done later, in Finalise.
    */
-  void SelectNormalTarget (const CombatModifier& mod,
-                           TargetingResult& res) const;
+  void PrepareNormalTargets (const CombatModifier& mod,
+                             TargetingResult& res) const;
 
   /**
    * Runs target finding for friendlies in range of a friendly attack, if any.
@@ -217,15 +237,16 @@ private:
                               TargetingResult& res) const;
 
   /**
-   * Runs target selection for one fighter entity.  This does most of the
-   * processing, but does not modify the handle.  Instead it returns
-   * the associated TargetingResult.
+   * Prepares target selection for one fighter entity:  everything except
+   * the random picks, which Finalise makes.  This does not modify the
+   * handle.  Instead it returns the associated TargetingResult.
    */
-  TargetingResult SelectTarget (FighterTable::Handle f);
+  TargetingResult PrepareTargets (FighterTable::Handle f) const;
 
   /**
-   * Applies changes specified in a TargetingResult to the contained handle,
-   * and then destroys (writes to the database) the handle.
+   * Makes the random picks prepared in a TargetingResult, applies the changes
+   * to the contained handle, and then destroys (writes to the database) the
+   * handle.
    */
   void Finalise (TargetingResult res);
 
@@ -263,10 +284,24 @@ struct TargetFindingProcessor::TargetingResult
   TargetKey id;
 
   /**
-   * Array of closest enemy targets found, if any.  From this list, we will
-   * randomly pick one as "the" target.
+   * The new targets of the attacks, with one entry per attack (or none for a
+   * fighter in a no-combat zone).  Those that keep their target have it set
+   * already, the others none yet.
    */
-  std::vector<proto::TargetId> enemyTargets;
+  proto::AttackTargets targets;
+
+  /**
+   * The closest targets within each reach for which an attack needs a new
+   * target, so that attacks with the same reach look them up only once.
+   */
+  std::map<HexCoord::IntT, std::vector<proto::TargetId>> closest;
+
+  /**
+   * The index and reach of each attack that picks a new target at random
+   * from the closest ones in its reach (of which there are some), in the
+   * order of the attacks.
+   */
+  std::vector<std::pair<int, HexCoord::IntT>> picks;
 
   /** Whether or not there is a friendly target in range.  */
   bool hasFriendlyTarget;
@@ -286,33 +321,51 @@ struct TargetFindingProcessor::TargetingResult
 };
 
 void
-TargetFindingProcessor::SelectNormalTarget (const CombatModifier& mod,
-                                            TargetingResult& res) const
+TargetFindingProcessor::PrepareNormalTargets (const CombatModifier& mod,
+                                              TargetingResult& res) const
 {
-  CHECK (res.enemyTargets.empty ());
+  CHECK_EQ (res.targets.attacks_size (), 0);
   const HexCoord pos = res.f->GetCombatPosition ();
+  const Faction faction = res.f->GetFaction ();
+  const bool mentecon = res.f->GetEffects ().mentecon ();
+  const auto& old = res.f->GetTargets ();
 
-  HexCoord::IntT range = res.f->GetAttackRange (false);
-  if (range == CombatEntity::NO_ATTACKS)
+  const auto& cd = res.f->GetCombatData ();
+  for (int i = 0; i < cd.attacks_size (); ++i)
     {
-      VLOG (1) << "Fighter at " << pos << " has no attacks";
-      return;
+      auto& target = *res.targets.add_attacks ();
+      const auto& attack = cd.attacks (i);
+      if (attack.friendlies ())
+        continue;
+      const HexCoord::IntT reach = AttackReach (mod, attack);
+
+      /* Each attack stays locked on to its target for as long as that is in
+         its reach and could still be attacked.  Only otherwise, or while the
+         fighter is confused by mentecon, it picks a new one at random from
+         the closest of what TargetsInRange with enemies would return.  */
+      const auto* cur = AttackTarget (old, i);
+      if (!mentecon && cur != nullptr
+            && targets.IsInRange (*cur, pos, reach, faction, true, false))
+        {
+          VLOG (1) << "Attack " << i << " at " << pos << " keeps its target";
+          target = *cur;
+          continue;
+        }
+
+      auto mit = res.closest.find (reach);
+      if (mit == res.closest.end ())
+        {
+          auto found = targets.FindClosest (pos, reach, faction, true,
+                                            mentecon, res.f->GetIdAsTarget ());
+          mit = res.closest.emplace (reach, std::move (found)).first;
+        }
+
+      VLOG (1)
+          << "Found " << mit->second.size ()
+          << " targets in closest range of attack " << i << " around " << pos;
+      if (!mit->second.empty ())
+        res.picks.emplace_back (i, reach);
     }
-  CHECK_GE (range, 0);
-  range = ModifiedRange (mod, range);
-
-  /* This is what ProcessCombatTargets with enemies would process.  */
-  res.enemyTargets
-      = targets.FindClosest (pos, range, res.f->GetFaction (), true,
-                             res.f->GetEffects ().mentecon (),
-                             res.f->GetIdAsTarget ());
-
-  if (res.enemyTargets.empty ())
-    VLOG (1) << "Found no targets around " << pos;
-  else
-    VLOG (1)
-        << "Found " << res.enemyTargets.size ()
-        << " targets in closest range around " << pos;
 }
 
 void
@@ -331,12 +384,8 @@ TargetFindingProcessor::SelectFriendlyTargets (const CombatModifier& mod,
   CHECK_GE (range, 0);
   range = ModifiedRange (mod, range);
 
-  res.hasFriendlyTarget = false;
-  ProcessCombatTargets (targets, *res.f, pos, range, false,
-    [&] (const HexCoord& c, const proto::TargetId& id)
-    {
-      res.hasFriendlyTarget = true;
-    });
+  res.hasFriendlyTarget
+      = !TargetsInRange (targets, *res.f, pos, range, false, 1).empty ();
 
   if (res.hasFriendlyTarget)
     VLOG (1)
@@ -349,7 +398,7 @@ TargetFindingProcessor::SelectFriendlyTargets (const CombatModifier& mod,
 }
 
 TargetFindingProcessor::TargetingResult
-TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
+TargetFindingProcessor::PrepareTargets (FighterTable::Handle f) const
 {
   TargetingResult res(std::move (f));
 
@@ -358,7 +407,6 @@ TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
       VLOG (1)
           << "Not selecting targets for fighter in no-combat zone:\n"
           << res.f->GetIdAsTarget ().DebugString ();
-      CHECK (res.enemyTargets.empty ());
       res.hasFriendlyTarget = false;
       return res;
     }
@@ -366,7 +414,7 @@ TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
   CombatModifier mod;
   ComputeModifier (*res.f, mod);
 
-  SelectNormalTarget (mod, res);
+  PrepareNormalTargets (mod, res);
   SelectFriendlyTargets (mod, res);
 
   return res;
@@ -375,14 +423,15 @@ TargetFindingProcessor::SelectTarget (FighterTable::Handle f)
 void
 TargetFindingProcessor::Finalise (TargetingResult res)
 {
-  if (res.enemyTargets.empty ())
-    res.f->ClearTarget ();
-  else
+  /* Each attack picks its new target independently, in their order.  */
+  for (const auto& p : res.picks)
     {
-      const unsigned ind = rnd.NextInt (res.enemyTargets.size ());
-      res.f->SetTarget (res.enemyTargets[ind]);
+      const auto& candidates = res.closest.at (p.second);
+      const unsigned ind = rnd.NextInt (candidates.size ());
+      *res.targets.mutable_attacks (p.first) = candidates[ind];
     }
 
+  res.f->SetTargets (res.targets);
   res.f->SetFriendlyTargets (res.hasFriendlyTarget);
 }
 
@@ -391,7 +440,7 @@ TargetFindingProcessor::ProcessAll ()
 {
   fighters.ProcessWithAttacks ([this] (FighterTable::Handle f)
     {
-      Finalise (SelectTarget (std::move (f)));
+      Finalise (PrepareTargets (std::move (f)));
     });
 }
 
@@ -426,6 +475,12 @@ namespace
 {
 
 /**
+ * Applies HP regeneration (if any) to a given fighter.  Defined with
+ * RegenerateHP below.
+ */
+void RegenerateFighterHP (CombatEntity& f);
+
+/**
  * Helper class to perform the damage-dealing processing step.
  */
 class DamageProcessor
@@ -441,6 +496,15 @@ private:
   CharacterTable characters;
   FighterTable fighters;
   const TargetFinder targets;
+
+  /** The most targets one area attack hits.  */
+  size_t maxAreaTargets = TargetFinder::NO_LIMIT;
+
+  /** The most targets all area attacks of one fighter hit together.  */
+  size_t maxAreaTargetsPerFighter = TargetFinder::NO_LIMIT;
+
+  /** The most targets one self-destruct hits.  */
+  size_t maxSelfDestructTargets = TargetFinder::NO_LIMIT;
 
   /**
    * Modifiers to combat stats for all fighters that will deal damage.  This
@@ -487,6 +551,19 @@ private:
   std::set<TargetKey> alreadyDead;
 
   /**
+   * Handles of the fighters and targets loaded so far, so that each is read
+   * from and written to the database only once while damage is dealt.  All
+   * access to them goes through Get.  The order of the map does not matter,
+   * since what is done for all handles is independent for each of them.
+   */
+  std::unordered_map<TargetKey, FighterTable::Handle> handles;
+
+  /**
+   * Returns the fighter or target with the given ID, loading it if needed.
+   */
+  CombatEntity& Get (const TargetKey& id);
+
+  /**
    * Performs a random roll to determine the damage a particular attack does.
    * The min/max damage is modified according to the stats modifier.
    */
@@ -529,19 +606,18 @@ private:
   void ApplyEffects (const proto::Attack& attack, const CombatEntity& target);
 
   /**
-   * Deals damage for one fighter with a target to the respective target
+   * Deals damage for one fighter with targets to the targets of its attacks
    * (or any AoE targets).  Only processes attacks with gain_hp equal to
    * the argument value passed in.
    */
-  void DealDamage (FighterTable::Handle f, bool forGainHp,
+  void DealDamage (CombatEntity& f, bool forGainHp,
                    std::set<TargetKey>& newDead);
 
   /**
    * Processes all damage the given fighter does due to self-destruct
    * abilities when killed.
    */
-  void ProcessSelfDestructs (FighterTable::Handle f,
-                             std::set<TargetKey>& newDead);
+  void ProcessSelfDestructs (CombatEntity& f, std::set<TargetKey>& newDead);
 
 public:
 
@@ -551,12 +627,29 @@ public:
       buildings(db), characters(db),
       fighters(buildings, characters),
       targets(db, NoCombatZones (c))
-  {}
+  {
+    const auto& params = ctx.RoConfig ()->params ();
+    if (params.has_max_area_targets ())
+      maxAreaTargets = params.max_area_targets ();
+    if (params.has_max_area_targets_per_fighter ())
+      maxAreaTargetsPerFighter = params.max_area_targets_per_fighter ();
+    if (params.has_max_self_destruct_targets ())
+      maxSelfDestructTargets = params.max_self_destruct_targets ();
+  }
 
   /**
    * Runs the full damage processing step.
    */
   void Process ();
+
+  /**
+   * Regenerates the HP of all loaded fighters that are not dead and would be
+   * up for regeneration, so that they are written only once, and adds them
+   * to the given set.  Since
+   * regeneration only depends on the fighter itself, this is the same as
+   * doing it after the kills (which do not touch survivors).
+   */
+  void RegenerateSurvivors (std::set<TargetKey>& regenerated);
 
   /**
    * Returns the list of killed fighters.
@@ -568,6 +661,18 @@ public:
   }
 
 };
+
+CombatEntity&
+DamageProcessor::Get (const TargetKey& id)
+{
+  auto mit = handles.find (id);
+  if (mit == handles.end ())
+    {
+      mit = handles.emplace (id, fighters.GetForTarget (id.ToProto ())).first;
+      CHECK (mit->second != nullptr);
+    }
+  return *mit->second;
+}
 
 unsigned
 DamageProcessor::RollAttackDamage (const proto::Attack::Damage& dmg,
@@ -783,54 +888,73 @@ DamageProcessor::ApplyEffects (const proto::Attack& attack,
 }
 
 void
-DamageProcessor::DealDamage (FighterTable::Handle f, const bool forGainHp,
+DamageProcessor::DealDamage (CombatEntity& f, const bool forGainHp,
                              std::set<TargetKey>& newDead)
 {
-  const auto& cd = f->GetCombatData ();
-  const auto& pos = f->GetCombatPosition ();
+  const auto& cd = f.GetCombatData ();
+  const auto& pos = f.GetCombatPosition ();
   CHECK (!ctx.Map ().SafeZones ().IsNoCombat (pos));
 
   /* If the fighter has friendly attacks and friendlies in range, it may
-     happen that we get here without it having a proper target.  This needs
+     happen that we get here without it having any target.  This needs
      to be handled fine.  (In this situation, only friendly attacks will need
-     to be processed in the end, which only have area and no range.)
+     to be processed in the end, which only have area and no range.)  */
+  CHECK (f.HasTargets () || f.HasFriendlyTargets ());
+  const auto& attackTargets = f.GetTargets ();
 
-     The stored target may also no longer be a potential target:  a character
-     that founds a building enters it during move processing, before damage.
-     Then the fighter has no target this round (attacks centred on itself
-     still hit), and gets a new one in the next target selection.  */
-  bool hasTarget = false;
-  HexCoord targetPos;
-  HexCoord::IntT targetDist = std::numeric_limits<HexCoord::IntT>::max ();
-  if (f->HasTarget ())
+  const auto& mod = modifiers.at (f.GetIdAsTarget ());
+
+  /* The fighter's limit of area targets is split evenly between its area
+     attacks in their order:  the first ones get one more if it does not
+     divide evenly, and the last ones none if it is less than their number.  */
+  const size_t numArea = std::count_if (cd.attacks ().begin (),
+                                        cd.attacks ().end (),
+                                        [] (const proto::Attack& a)
+                                          {
+                                            return a.has_area ();
+                                          });
+  size_t areaIndex = 0;
+
+  for (int i = 0; i < cd.attacks_size (); ++i)
     {
-      const HexCoord* found = targets.FindPosition (f->GetTarget ());
-      if (found != nullptr)
+      const auto& attack = cd.attacks (i);
+
+      size_t areaLimit = maxAreaTargets;
+      if (attack.has_area ()
+            && maxAreaTargetsPerFighter != TargetFinder::NO_LIMIT)
         {
-          hasTarget = true;
-          targetPos = *found;
-          targetDist = HexCoord::DistanceL1 (pos, targetPos);
+          const size_t share
+              = maxAreaTargetsPerFighter / numArea
+                  + (areaIndex < maxAreaTargetsPerFighter % numArea ? 1 : 0);
+          ++areaIndex;
+          if (share == 0)
+            continue;
+          areaLimit = std::min (areaLimit, share);
         }
-    }
-  else
-    CHECK (f->HasFriendlyTargets ());
 
-  const auto& mod = modifiers.at (f->GetIdAsTarget ());
-
-  for (const auto& attack : cd.attacks ())
-    {
       if (attack.gain_hp () != forGainHp)
         continue;
 
-      /* If this is not a centred-on-attacker AoE attack, check that
-         the target is actually within range of this attack (and that
-         we actually have a target).  */
+      /* If this is not a centred-on-attacker AoE attack, check that it has
+         a target and that this is actually within its range.
+
+         The stored target may also no longer be a potential target:
+         a character that founds a building enters it during move processing,
+         before damage.  Then the attack has no target this round, and gets
+         a new one in the next target selection.  */
+      const proto::TargetId* target = nullptr;
+      HexCoord targetPos;
       if (attack.has_range ())
         {
-          if (!hasTarget)
+          target = AttackTarget (attackTargets, i);
+          if (target == nullptr)
             continue;
-          if (targetDist > ModifiedRange (mod, attack.range ()))
+          const HexCoord* found = targets.FindPosition (*target);
+          if (found == nullptr
+                || HexCoord::DistanceL1 (pos, *found)
+                      > ModifiedRange (mod, attack.range ()))
             continue;
+          targetPos = *found;
         }
 
       unsigned dmg = 0;
@@ -839,28 +963,22 @@ DamageProcessor::DealDamage (FighterTable::Handle f, const bool forGainHp,
 
       if (attack.has_area ())
         {
-          HexCoord centre;
-          if (attack.has_range ())
+          const HexCoord centre = attack.has_range () ? targetPos : pos;
+          const auto inArea = TargetsInRange (targets, f, centre,
+                                              ModifiedRange (mod,
+                                                             attack.area ()),
+                                              !attack.friendlies (),
+                                              areaLimit);
+          for (const auto& id : inArea)
             {
-              CHECK (hasTarget);
-              centre = targetPos;
+              auto& t = Get (TargetKey (id));
+              ApplyDamage (dmg, f, attack, mod, t, newDead);
+              ApplyEffects (attack, t);
             }
-          else
-            centre = pos;
-
-          ProcessCombatTargets (targets,
-                                *f, centre, ModifiedRange (mod, attack.area ()),
-                                !attack.friendlies (),
-            [&] (const HexCoord& c, const proto::TargetId& id)
-            {
-              auto t = fighters.GetForTarget (id);
-              ApplyDamage (dmg, *f, attack, mod, *t, newDead);
-              ApplyEffects (attack, *t);
-            });
         }
       else
         {
-          CHECK (hasTarget);
+          CHECK (target != nullptr);
           CHECK (!attack.friendlies ());
 
           /* A target that founded a building between superblocks may also
@@ -870,63 +988,68 @@ DamageProcessor::DealDamage (FighterTable::Handle f, const bool forGainHp,
           if (ctx.Map ().SafeZones ().IsNoCombat (targetPos))
             continue;
 
-          auto t = fighters.GetForTarget (f->GetTarget ());
-          ApplyDamage (dmg, *f, attack, mod, *t, newDead);
-          ApplyEffects (attack, *t);
+          auto& t = Get (TargetKey (*target));
+          ApplyDamage (dmg, f, attack, mod, t, newDead);
+          ApplyEffects (attack, t);
         }
     }
 }
 
 void
-DamageProcessor::ProcessSelfDestructs (FighterTable::Handle f,
+DamageProcessor::ProcessSelfDestructs (CombatEntity& f,
                                        std::set<TargetKey>& newDead)
 {
-  const auto& pos = f->GetCombatPosition ();
+  const auto& pos = f.GetCombatPosition ();
   CHECK (!ctx.Map ().SafeZones ().IsNoCombat (pos));
 
   /* The killed fighter should have zero HP left, and thus also should get
      all low-HP boosts now.  */
-  CHECK_EQ (f->GetHP ().armour (), 0);
-  CHECK_EQ (f->GetHP ().shield (), 0);
+  CHECK_EQ (f.GetHP ().armour (), 0);
+  CHECK_EQ (f.GetHP ().shield (), 0);
   CombatModifier mod;
-  ComputeModifier (*f, mod);
+  ComputeModifier (f, mod);
 
-  for (const auto& sd : f->GetCombatData ().self_destructs ())
+  for (const auto& sd : f.GetCombatData ().self_destructs ())
     {
       const auto dmg = RollAttackDamage (sd.damage (), mod.damage);
       VLOG (1)
           << "Dealing " << dmg
           << " of damage for self-destruct of "
-          << f->GetIdAsTarget ().DebugString ();
+          << f.GetIdAsTarget ().DebugString ();
 
-      ProcessCombatTargets (targets,
-                            *f, pos, ModifiedRange (mod, sd.area ()),
-                            true,
-        [&] (const HexCoord& c, const proto::TargetId& id)
-        {
-          auto t = fighters.GetForTarget (id);
-          ApplyDamage (dmg, *f, sd.damage (), mod, *t, newDead);
-        });
+      const auto inArea = TargetsInRange (targets, f, pos,
+                                          ModifiedRange (mod, sd.area ()), true,
+                                          maxSelfDestructTargets);
+      for (const auto& id : inArea)
+        ApplyDamage (dmg, f, sd.damage (), mod, Get (TargetKey (id)),
+                     newDead);
     }
 }
 
 void
 DamageProcessor::Process ()
 {
-  /* Fighters with gain_hp attacks, in the order of ProcessWithTarget.  */
+  /* All fighters with a target, and those with gain_hp attacks, in the
+     order of ProcessWithTarget.  */
+  std::vector<TargetKey> withTarget;
   std::vector<TargetKey> withGainHp;
 
   modifiers.clear ();
   fighters.ProcessWithTarget ([&] (FighterTable::Handle f)
     {
+      const TargetKey id(f->GetIdAsTarget ());
+      withTarget.push_back (id);
+
       CombatModifier mod;
       ComputeModifier (*f, mod);
-      CHECK (modifiers.emplace (f->GetIdAsTarget (), std::move (mod)).second);
+      CHECK (modifiers.emplace (id, std::move (mod)).second);
 
       const auto& attacks = f->GetCombatData ().attacks ();
       if (std::any_of (attacks.begin (), attacks.end (),
                        [] (const proto::Attack& a) { return a.gain_hp (); }))
-        withGainHp.emplace_back (f->GetIdAsTarget ());
+        withGainHp.push_back (id);
+
+      CHECK (handles.emplace (id, std::move (f)).second);
     });
 
   std::set<TargetKey> newDead;
@@ -936,7 +1059,7 @@ DamageProcessor::Process ()
      first before they can be drained by a syphon.  (Other fighters would
      not do anything in this round.)  */
   for (const auto& id : withGainHp)
-    DealDamage (fighters.GetForTarget (id.ToProto ()), true, newDead);
+    DealDamage (Get (id), true, newDead);
 
   /* Reconcile the set of HP gained by attackers now (before normal attacks
      may bring shields down to zero when they aren't yet, for instance).  */
@@ -945,8 +1068,7 @@ DamageProcessor::Process ()
     {
       CHECK (!targetEntry.second.empty ());
 
-      const auto tf = fighters.GetForTarget (targetEntry.first.ToProto ());
-      const auto& tHp = tf->GetHP ();
+      const auto& tHp = Get (targetEntry.first).GetHP ();
 
       for (const auto& attackEntry : targetEntry.second)
         {
@@ -985,10 +1107,8 @@ DamageProcessor::Process ()
         }
     }
 
-  fighters.ProcessWithTarget ([&] (FighterTable::Handle f)
-    {
-      DealDamage (std::move (f), false, newDead);
-    });
+  for (const auto& id : withTarget)
+    DealDamage (Get (id), false, newDead);
 
   /* After applying the base damage, we process all self-destruct actions
      of kills.  This may lead to more damage and more kills, so we have
@@ -1009,7 +1129,7 @@ DamageProcessor::Process ()
       CHECK (newDead.empty ());
 
       for (const auto& d : toProcess)
-        ProcessSelfDestructs (fighters.GetForTarget (d.ToProto ()), newDead);
+        ProcessSelfDestructs (Get (d), newDead);
     }
 
   /* Credit gained HP to everyone who is not dead.  */
@@ -1027,9 +1147,9 @@ DamageProcessor::Process ()
           << "Fighter " << entry.first.ToProto ().DebugString ()
           << " gained HP:\n" << entry.second.DebugString ();
 
-      const auto f = fighters.GetForTarget (entry.first.ToProto ());
-      const auto& maxHp = f->GetRegenData ().max_hp ();
-      auto& hp = f->MutableHP ();
+      auto& f = Get (entry.first);
+      const auto& maxHp = f.GetRegenData ().max_hp ();
+      auto& hp = f.MutableHP ();
       hp.set_armour (std::min (hp.armour () + entry.second.armour (),
                                maxHp.armour ()));
       hp.set_shield (std::min (hp.shield () + entry.second.shield (),
@@ -1049,23 +1169,38 @@ DamageProcessor::Process ()
      applying damaging is "one thing".  Swapping over the effects is done
      here, so it is right after that whole "combat block" for the rest
      of processing (e.g. movement or regeneration) and also the next
-     combat block.  */
+     combat block.
+
+     The database is cleared in bulk and the loaded handles in memory, so
+     that each of them is written only once.  */
   fighters.ClearAllEffects ();
+  for (auto& entry : handles)
+    entry.second->EffectsCleared ();
   for (auto& entry : newEffects)
-    {
-      auto f = fighters.GetForTarget (entry.first.ToProto ());
-      f->MutableEffects () = std::move (entry.second);
-    }
+    Get (entry.first).MutableEffects () = std::move (entry.second);
+}
+
+void
+DamageProcessor::RegenerateSurvivors (std::set<TargetKey>& regenerated)
+{
+  for (auto& entry : handles)
+    if (alreadyDead.count (entry.first) == 0 && entry.second->GetNewCanRegen ())
+      {
+        RegenerateFighterHP (*entry.second);
+        regenerated.insert (entry.first);
+      }
 }
 
 } // anonymous namespace
 
 std::set<TargetKey>
 DealCombatDamage (Database& db, DamageLists& dl,
-                  xaya::Random& rnd, const Context& ctx)
+                  xaya::Random& rnd, const Context& ctx,
+                  std::set<TargetKey>& regenerated)
 {
   DamageProcessor proc(db, dl, rnd, ctx);
   proc.Process ();
+  proc.RegenerateSurvivors (regenerated);
   return proc.GetDead ();
 }
 
@@ -1372,14 +1507,11 @@ RegenerateHpType (const unsigned max, const uint64_t mhpRate,
   return newCur != oldCur || newMilli != oldMilli;
 }
 
-/**
- * Applies HP regeneration (if any) to a given fighter.
- */
 void
-RegenerateFighterHP (FighterTable::Handle f)
+RegenerateFighterHP (CombatEntity& f)
 {
-  const auto& regen = f->GetRegenData ();
-  const auto& hp = f->GetHP ();
+  const auto& regen = f.GetRegenData ();
+  const auto& hp = f.GetHP ();
 
   unsigned cur, milli;
 
@@ -1387,14 +1519,14 @@ RegenerateFighterHP (FighterTable::Handle f)
           regen.max_hp ().armour (), regen.regeneration_mhp ().armour (),
           hp.armour (), hp.mhp ().armour (), cur, milli))
     {
-      f->MutableHP ().set_armour (cur);
-      f->MutableHP ().mutable_mhp ()->set_armour (milli);
+      f.MutableHP ().set_armour (cur);
+      f.MutableHP ().mutable_mhp ()->set_armour (milli);
     }
 
   /* The effects of all fighters boosting the regeneration add up, so the
      modified rate may not fit into 32 bits.  One reduced below zero
      regenerates nothing.  */
-  const StatModifier shieldRegenMod(f->GetEffects ().shield_regen ());
+  const StatModifier shieldRegenMod(f.GetEffects ().shield_regen ());
   const uint64_t shieldRate
       = std::max<int64_t> (
             shieldRegenMod (regen.regeneration_mhp ().shield ()), 0);
@@ -1403,23 +1535,24 @@ RegenerateFighterHP (FighterTable::Handle f)
           regen.max_hp ().shield (), shieldRate,
           hp.shield (), hp.mhp ().shield (), cur, milli))
     {
-      f->MutableHP ().set_shield (cur);
-      f->MutableHP ().mutable_mhp ()->set_shield (milli);
+      f.MutableHP ().set_shield (cur);
+      f.MutableHP ().mutable_mhp ()->set_shield (milli);
     }
 }
 
 } // anonymous namespace
 
 void
-RegenerateHP (Database& db)
+RegenerateHP (Database& db, const std::set<TargetKey>& skip)
 {
   BuildingsTable buildings(db);
   CharacterTable characters(db);
   FighterTable fighters(buildings, characters);
 
-  fighters.ProcessForRegen ([] (FighterTable::Handle f)
+  fighters.ProcessForRegen ([&skip] (FighterTable::Handle f)
     {
-      RegenerateFighterHP (std::move (f));
+      if (skip.count (TargetKey (f->GetIdAsTarget ())) == 0)
+        RegenerateFighterHP (*f);
     });
 }
 
@@ -1427,17 +1560,24 @@ RegenerateHP (Database& db)
 
 void
 AllHpUpdates (Database& db, DynObstacles& dyn, FameUpdater& fame,
-              xaya::Random& rnd, const Context& ctx)
+              xaya::Random& rnd, const Context& ctx, PhaseTimes& times)
 {
-  const auto dead = DealCombatDamage (db, fame.GetDamageLists (), rnd, ctx);
+  times.Next ("damage");
+  /* The fighters of the damage step regenerate already there.  */
+  std::set<TargetKey> regenerated;
+  const auto dead = DealCombatDamage (db, fame.GetDamageLists (), rnd, ctx,
+                                      regenerated);
 
+  times.Next ("fame");
   for (const auto& id : dead)
     fame.UpdateForKill (id.ToProto ());
 
+  times.Next ("kills");
   GroundLootTable loot(db);
   ProcessKills (db, dyn, fame.GetDamageLists (), loot, dead, rnd, ctx);
 
-  RegenerateHP (db);
+  times.Next ("regen");
+  RegenerateHP (db, regenerated);
 }
 
 } // namespace pxd

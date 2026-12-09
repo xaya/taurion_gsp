@@ -89,12 +89,13 @@ CREATE TABLE IF NOT EXISTS `characters` (
   -- performance reasons.  It is not updated often, mostly read.
   `regendata` BLOB NOT NULL,
 
-  -- The attacked target (if any), as a serialised TargetId proto.
-  -- The presence of this column also tells us that there are enemies in
-  -- range, which is important for area attacks.   So even if e.g. a character
-  -- has just area attacks, we need to select one target for them nevertheless,
-  -- as we later on only process attacks of characters with a selected target.
-  `target` BLOB NULL,
+  -- The target of each attack, as a serialised AttackTargets proto, or NULL
+  -- if no attack has one.  The presence of this column also tells us that
+  -- there are enemies in range, which is important for area attacks.  So
+  -- even if e.g. a character has just area attacks centred on itself, they
+  -- get a target nevertheless, as we later on only process attacks of
+  -- characters with a selected target.
+  `targets` BLOB NULL,
 
   -- Whether or not friendlies are in range of a friendly attack, which
   -- indicates that this character needs to be processed for "dealing damage"
@@ -156,7 +157,7 @@ CREATE INDEX IF NOT EXISTS `characters_attackrange`
 CREATE INDEX IF NOT EXISTS `characters_friendlyrange`
   ON `characters` (`friendlyrange`);
 CREATE INDEX IF NOT EXISTS `characters_canregen` ON `characters` (`canregen`);
-CREATE INDEX IF NOT EXISTS `characters_target` ON `characters` (`target`);
+CREATE INDEX IF NOT EXISTS `characters_targets` ON `characters` (`targets`);
 CREATE INDEX IF NOT EXISTS `characters_friendlytargets`
   ON `characters` (`friendlytargets`);
 CREATE INDEX IF NOT EXISTS `characters_effects` ON `characters` (`effects`);
@@ -201,8 +202,8 @@ CREATE TABLE IF NOT EXISTS `buildings` (
   -- Data about HP regeneration encoded as RegenData proto.
   `regendata` BLOB NOT NULL,
 
-  -- The attacked target (if any), as a serialised TargetId proto.
-  `target` BLOB NULL,
+  -- The targets of the attacks (as for characters).
+  `targets` BLOB NULL,
 
   -- Whether or not friendlies are in range and processing needs to happen.
   `friendlytargets` INTEGER NOT NULL,
@@ -230,7 +231,7 @@ CREATE INDEX IF NOT EXISTS `buildings_attackrange`
 CREATE INDEX IF NOT EXISTS `buildings_friendlyrange`
   ON `buildings` (`friendlyrange`);
 CREATE INDEX IF NOT EXISTS `buildings_canregen` ON `buildings` (`canregen`);
-CREATE INDEX IF NOT EXISTS `buildings_target` ON `buildings` (`target`);
+CREATE INDEX IF NOT EXISTS `buildings_targets` ON `buildings` (`targets`);
 CREATE INDEX IF NOT EXISTS `buildings_friendlytargets`
   ON `buildings` (`friendlytargets`);
 CREATE INDEX IF NOT EXISTS `buildings_effects` ON `buildings` (`effects`);

@@ -95,7 +95,7 @@ class SafeZonesTest (PXTest):
     self.generate (2)
     c = self.getCharacters ()["red"]
     assert c.data["combat"]["hp"]["current"]["shield"] < 100
-    assert "target" not in c.data["combat"]
+    self.assertEqual (c.getTargets (), [])
     self.assertEqual (c.getPosition (), relativePos (0, 7))
 
     # Let the shield regenerate in the safe zone.
@@ -112,10 +112,10 @@ class SafeZonesTest (PXTest):
     c = chars["red"]
     self.assertEqual (c.getPosition (), relativePos (0, 10))
     self.assertEqual (c.data["combat"]["hp"]["current"]["shield"], 100)
-    assert "target" not in c.data["combat"]
+    self.assertEqual (c.getTargets (), [])
     c = chars["green"]
     self.assertEqual (c.data["combat"]["hp"]["current"]["shield"], 100)
-    assert "target" not in c.data["combat"]
+    self.assertEqual (c.getTargets (), [])
 
     # After the first block moving out of the safe zone, both characters
     # should have targeted each other (but not yet attacked).
@@ -123,20 +123,20 @@ class SafeZonesTest (PXTest):
     chars = self.getCharacters ()
     c = chars["red"]
     self.assertEqual (c.data["combat"]["hp"]["current"]["shield"], 100)
-    assert "target" in c.data["combat"]
+    assert c.getTargets ()
     c = chars["green"]
     self.assertEqual (c.data["combat"]["hp"]["current"]["shield"], 100)
-    assert "target" in c.data["combat"]
+    assert c.getTargets ()
 
     # After the second block, also both attacks should have dealt some damage.
     self.generate (1)
     chars = self.getCharacters ()
     c = chars["red"]
     assert c.data["combat"]["hp"]["current"]["shield"] < 100
-    assert "target" in c.data["combat"]
+    assert c.getTargets ()
     c = chars["green"]
     assert c.data["combat"]["hp"]["current"]["shield"] < 100
-    assert "target" in c.data["combat"]
+    assert c.getTargets ()
 
 
 if __name__ == "__main__":

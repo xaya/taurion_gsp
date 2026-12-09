@@ -37,7 +37,7 @@ struct ResultWithCombat : public Database::ResultType
 {
   RESULT_COLUMN (pxd::proto::HP, hp, 53);
   RESULT_COLUMN (pxd::proto::RegenData, regendata, 54);
-  RESULT_COLUMN (pxd::proto::TargetId, target, 55);
+  RESULT_COLUMN (pxd::proto::AttackTargets, targets, 55);
   RESULT_COLUMN (bool, friendlytargets, 56);
   RESULT_COLUMN (int64_t, attackrange, 57);
   RESULT_COLUMN (int64_t, friendlyrange, 58);
@@ -75,11 +75,11 @@ private:
   LazyProto<proto::RegenData> regenData;
 
   /**
-   * The selected target as TargetId proto, if any.  If there is no target,
-   * then the underlying database column is NULL, and this proto will have
-   * no fields set.
+   * The selected target of each attack, with exactly one entry per attack.
+   * If no attack has a target, then the underlying database column is NULL,
+   * and this proto has no entries.
    */
-  LazyProto<proto::TargetId> target;
+  LazyProto<proto::AttackTargets> targets;
 
   /**
    * Whether or not friendly targets are in range.  This is set accordingly
@@ -148,35 +148,31 @@ protected:
   bool
   IsDirtyFull () const
   {
-    return regenData.IsDirty () || target.IsDirty ();
+    return regenData.IsDirty ();
   }
 
   /**
    * Returns whether a partial update (of the small / fast changing fields
-   * like HP) is required.
+   * like HP and the targets) is required.
    */
   bool
   IsDirtyFields () const
   {
-    return isDirty || hp.IsDirty ();
+    return isDirty || hp.IsDirty () || targets.IsDirty ();
   }
 
   /**
-   * Binds statement parameters for the large / expensive proto fields.
-   * Does not include the ones from BindField!
+   * Sets the columns of the large / expensive proto fields in a row
+   * being written.  Does not include the ones from SetFields!
    */
-  void
-  BindFullFields (Database::Statement& stmt, unsigned indRegenData,
-                  unsigned indTarget, unsigned indAttackRange,
-                  unsigned indFriendlyRange) const;
+  void SetFullFields (Database::RowWriter& row) const;
 
   /**
-   * Binds statement parameters for updating the small / fast changing
-   * fields (HP, canRegen).
+   * Sets the columns of the small / fast changing fields (HP, canRegen,
+   * friendly targets, targets) in a row being written.  If all is false,
+   * only the fields that changed are set.
    */
-  void
-  BindFields (Database::Statement& stmt, unsigned indHp,
-              unsigned indFriendlyTargets, unsigned indCanRegen) const;
+  void SetFields (Database::RowWriter& row, bool all) const;
 
   /**
    * Validates the state for consistency.  CHECK-fails if there
@@ -225,16 +221,35 @@ public:
     return regenData.Mutable ();
   }
 
+  /**
+   * Returns true if at least one attack has a target.
+   */
   bool
-  HasTarget () const
+  HasTargets () const
   {
-    return target.Get ().has_id ();
+    return targets.Get ().attacks_size () > 0;
   }
 
-  const proto::TargetId& GetTarget () const;
+  /**
+   * Returns the targets of the attacks:  one entry per attack, or no entries
+   * at all if no attack has a target.
+   */
+  const proto::AttackTargets&
+  GetTargets () const
+  {
+    return targets.Get ();
+  }
 
-  void ClearTarget ();
-  void SetTarget (const proto::TargetId& t);
+  /**
+   * Removes the targets of all attacks.
+   */
+  void ClearTargets ();
+
+  /**
+   * Sets the targets of the attacks, with one entry per attack.  If none of
+   * them has a target, this clears the targets instead.
+   */
+  void SetTargets (const proto::AttackTargets& t);
 
   bool
   HasFriendlyTargets () const
@@ -296,6 +311,19 @@ public:
    * Returns a mutable reference to the effects proto.
    */
   virtual proto::CombatEffects& MutableEffects () = 0;
+
+  /**
+   * Returns the canregen flag for the current HP and RegenData, i.e. whether
+   * HP regeneration will process this entity once it is written.
+   */
+  bool GetNewCanRegen () const;
+
+  /**
+   * Resets the effects in memory to none after they have been cleared
+   * in the database (by ClearAllEffects of the table), so that the
+   * handle neither writes the old ones back nor needs another write.
+   */
+  virtual void EffectsCleared () = 0;
 
 };
 

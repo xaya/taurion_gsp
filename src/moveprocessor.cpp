@@ -666,10 +666,9 @@ BaseMoveProcessor::ParseCharacterWaypoints (const Character& c,
 }
 
 bool
-BaseMoveProcessor::ParseCharacterWaypointExtension (const Character& c,
-                                                    const Json::Value& upd,
-                                                    const bool pendingWp,
-                                                    std::vector<HexCoord>& wp)
+BaseMoveProcessor::ParseCharacterWaypointExtension (
+    const Character& c, const Json::Value& upd,
+    const std::vector<HexCoord>* pendingWp, std::vector<HexCoord>& wp)
 {
   CHECK (upd.isObject ());
   const auto& wpx = upd["wpx"];
@@ -681,8 +680,11 @@ BaseMoveProcessor::ParseCharacterWaypointExtension (const Character& c,
      violate any assumptions like "not moving and mining at the same time",
      without having to explicitly enforce them explicitly by changing
      the character state.  */
-  const auto& pb = c.GetProto ();
-  if (!pendingWp && pb.movement ().waypoints ().empty ())
+  const size_t current
+      = (pendingWp != nullptr
+            ? pendingWp->size ()
+            : c.GetProto ().movement ().waypoints_size ());
+  if (current == 0)
     {
       LOG (WARNING)
           << "Character " << c.GetId ()
@@ -698,7 +700,7 @@ BaseMoveProcessor::ParseCharacterWaypointExtension (const Character& c,
       return false;
     }
 
-  const size_t total = pb.movement ().waypoints_size () + wp.size ();
+  const size_t total = current + wp.size ();
   if (total > MAX_WAYPOINTS)
     {
       LOG (WARNING)
@@ -1521,46 +1523,6 @@ MaybeSetCharacterSpeed (Character& c, const Json::Value& upd)
 } // anonymous namespace
 
 void
-MoveProcessor::MaybeTransferCharacter (Character& c, const Json::Value& upd)
-{
-  CHECK (upd.isObject ());
-  const auto& sendToVal = upd["send"];
-  if (!sendToVal.isString ())
-    return;
-  const std::string sendTo = sendToVal.asString ();
-
-  if (characters.CountForOwner (sendTo)
-        >= ctx.RoConfig ()->params ().character_limit ())
-    {
-      LOG (WARNING)
-          << "Account " << sendTo << " already has the maximum number of"
-          << " characters, can't receive character " << c.GetId ();
-      return;
-    }
-
-  const auto a = accounts.GetByName (sendTo);
-  if (a == nullptr || !a->IsInitialised ())
-    {
-      LOG (WARNING)
-          << "Can't send character " << c.GetId ()
-          << " to uninitialised account " << sendTo;
-      return;
-    }
-  if (a->GetFaction () != c.GetFaction ())
-    {
-      LOG (WARNING)
-          << "Can't send character " << c.GetId ()
-          << " to account " << sendTo << " of different faction";
-      return;
-    }
-
-  VLOG (1)
-      << "Sending character " << c.GetId ()
-      << " from " << c.GetOwner () << " to " << sendTo;
-  c.SetOwner (sendTo);
-}
-
-void
 MoveProcessor::MaybeSetCharacterWaypoints (Character& c, const Json::Value& upd)
 {
   std::vector<HexCoord> wp;
@@ -1597,7 +1559,7 @@ MoveProcessor::MaybeExtendCharacterWaypoints (Character& c,
                                               const Json::Value& upd)
 {
   std::vector<HexCoord> wp;
-  if (!ParseCharacterWaypointExtension (c, upd, false, wp))
+  if (!ParseCharacterWaypointExtension (c, upd, nullptr, wp))
     return;
 
   VLOG (1)
@@ -2011,10 +1973,6 @@ MoveProcessor::PerformCharacterUpdate (Character& c, const Json::Value& upd)
      than allowing to exit & enter again in the same move.  */
   MaybeEnterBuilding (c, upd);
   MaybeExitBuilding (c, upd);
-
-  /* The transfer is done after all other updates, so that they are still
-     done by (and e.g. paid for by) the account that sent the move.  */
-  MaybeTransferCharacter (c, upd);
 }
 
 void
@@ -2108,7 +2066,7 @@ MaybeGodTeleport (CharacterTable& tbl, DynObstacles& dyn, const Context& ctx,
          and the damage step relies on that.  */
       if (ctx.Map ().SafeZones ().IsNoCombat (target))
         {
-          c->ClearTarget ();
+          c->ClearTargets ();
           c->SetFriendlyTargets (false);
         }
     }

@@ -27,21 +27,20 @@ class CombatTargetTest (PXTest):
 
   def getTargetCharacter (self, owner):
     """
-    Looks up the target of the given character (by owner).  Returns None
-    if there is none.  If there is one, verify that it refers to a character
-    and return that character's name (rather than ID).
+    Looks up the target of the given character (by owner), which has a
+    single attack.  Returns None if there is none.  If there is one, verify
+    that it refers to a character and return that character's name (rather
+    than ID).
     """
 
     chars = self.getCharacters ()
     assert owner in chars
-    c = chars[owner]
 
-    if "combat" not in c.data:
+    targets = chars[owner].getTargets ()
+    if not targets:
       return None
-    if "target" not in c.data["combat"]:
-      return None
-
-    t = c.data["combat"]["target"]
+    self.assertEqual (len (targets), 1)
+    t = targets[0]
     self.assertEqual (t["type"], "character")
 
     charId = t["id"]
@@ -76,6 +75,18 @@ class CombatTargetTest (PXTest):
     })
 
     self.mainLogger.info ("Testing randomised target selection...")
+    # Red approaches along the x axis, where it is at the same distance from
+    # both greens, so that it picks one of them at random once it gets in
+    # range (and keeps that target afterwards).  Each roll thus starts from
+    # the block before.
+    self.moveCharactersTo ({
+      "red": offsetCoord ({"x": 25, "y": 0}, self.offset, False),
+    })
+    self.getCharacters ()["red"].moveTowards (
+        offsetCoord ({"x": 1, "y": 0}, self.offset, False))
+    while self.getCharacters ()["red"].getPosition ()["x"] > 13:
+      self.generate (1)
+    assert self.getTargetCharacter ("red") is None
     cnts = {"green": 0, "green 2": 0}
     rolls = 10
     snapshot = self.env.snapshot ()
@@ -134,9 +145,9 @@ class CombatTargetTest (PXTest):
         self.assertEqual (self.getSuperblockHeight (), height)
         self.assertEqual (self.getTargetCharacter ("green"), "red")
         self.generate (1)
-      target = self.getCharacters ()["green"].data["combat"]["target"]
-      self.assertEqual (target, {"type": "building",
-                                 "id": max (self.getBuildings ())})
+      targets = self.getCharacters ()["green"].getTargets ()
+      self.assertEqual (targets, [{"type": "building",
+                                   "id": max (self.getBuildings ())}])
 
     self.mainLogger.info ("Testing a target in a no-combat zone...")
     # After founding between superblocks, red could also leave its building

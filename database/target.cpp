@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <tuple>
+#include <utility>
 
 namespace pxd
 {
@@ -232,24 +233,41 @@ template <typename T>
 
 } // anonymous namespace
 
-void
-TargetFinder::ProcessL1Targets (const HexCoord& centre,
-                                const HexCoord::IntT l1range,
-                                const Faction faction,
-                                const bool enemies, const bool friendlies,
-                                const ProcessingFcn& cb) const
+std::vector<proto::TargetId>
+TargetFinder::FindInRange (const HexCoord& centre,
+                           const HexCoord::IntT l1range,
+                           const Faction faction,
+                           const bool enemies, const bool friendlies,
+                           const proto::TargetId& exclude,
+                           const size_t limit) const
 {
-  std::vector<const Target*> found;
+  std::vector<std::pair<HexCoord::IntT, const Target*>> found;
   ForEachInRange (centre, l1range, faction, enemies, friendlies,
-    [&found] (const Target& t, const HexCoord::IntT dist)
+    [&] (const Target& t, const HexCoord::IntT dist)
     {
-      found.push_back (&t);
+      if (t.type != exclude.type () || t.id != exclude.id ())
+        found.emplace_back (dist, &t);
     },
-    [] () { return false; });
+    [&] () { return found.size () >= limit; });
 
-  const auto ids = SortedIds (found);
-  for (size_t i = 0; i < ids.size (); ++i)
-    cb (found[i]->pos, ids[i]);
+  if (found.size () > limit)
+    {
+      const auto closer = [] (const auto& a, const auto& b)
+        {
+          return std::tie (a.first, a.second->type, a.second->id)
+                    < std::tie (b.first, b.second->type, b.second->id);
+        };
+      std::nth_element (found.begin (), found.begin () + limit,
+                        found.end (), closer);
+      found.resize (limit);
+    }
+
+  std::vector<const Target*> targets;
+  targets.reserve (found.size ());
+  for (const auto& entry : found)
+    targets.push_back (entry.second);
+
+  return SortedIds (targets);
 }
 
 std::vector<proto::TargetId>
@@ -278,6 +296,32 @@ TargetFinder::FindClosest (const HexCoord& centre,
     [&closest] () { return !closest.empty (); });
 
   return SortedIds (closest);
+}
+
+bool
+TargetFinder::IsInRange (const proto::TargetId& id, const HexCoord& centre,
+                         const HexCoord::IntT l1range, const Faction faction,
+                         const bool enemies, const bool friendlies) const
+{
+  CHECK (enemies || friendlies)
+      << "Neither enemy nor friendly targets requested?";
+
+  const auto pit = positions.find (PositionKey (id.type (), id.id ()));
+  if (pit == positions.end ()
+        || HexCoord::DistanceL1 (centre, pit->second) > l1range)
+    return false;
+
+  /* Only targets that queries consider (e.g. not in a safe zone) are
+     in tiles.  */
+  const auto& pos = pit->second;
+  const auto tit = tiles.find (pos);
+  if (tit == tiles.end ())
+    return false;
+  for (const auto& t : tit->second)
+    if (t.type == id.type () && t.id == id.id ())
+      return MatchesFaction (t.faction, faction, enemies, friendlies);
+
+  return false;
 }
 
 const HexCoord*

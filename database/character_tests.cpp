@@ -168,27 +168,73 @@ TEST_F (CharacterTests, ModificationFieldsOnly)
   EXPECT_EQ (c->GetBuildingId (), 101);
 }
 
-TEST_F (CharacterTests, Target)
+TEST_F (CharacterTests, Targets)
 {
   auto h = tbl.CreateNew ("domob", Faction::RED);
   const auto id = h->GetId ();
   h.reset ();
 
   h = tbl.GetById (id);
-  EXPECT_FALSE (h->HasTarget ());
-  proto::TargetId t;
-  t.set_id(42);
-  h->SetTarget (t);
+  EXPECT_FALSE (h->HasTargets ());
+  for (int i = 0; i < 3; ++i)
+    h->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  t.add_attacks ();
+  auto* building = t.add_attacks ();
+  building->set_type (proto::TargetId::TYPE_BUILDING);
+  building->set_id (5);
+  h->SetTargets (t);
   h.reset ();
 
   h = tbl.GetById (id);
-  ASSERT_TRUE (h->HasTarget ());
-  EXPECT_EQ (h->GetTarget ().id (), 42);
-  h->ClearTarget ();
+  ASSERT_TRUE (h->HasTargets ());
+  const auto& attacks = h->GetTargets ().attacks ();
+  ASSERT_EQ (attacks.size (), 3);
+  EXPECT_EQ (attacks[0].id (), 42);
+  EXPECT_FALSE (attacks[1].has_id ());
+  EXPECT_EQ (attacks[2].type (), proto::TargetId::TYPE_BUILDING);
+  EXPECT_EQ (attacks[2].id (), 5);
+  h->ClearTargets ();
   h.reset ();
 
-  EXPECT_FALSE (tbl.GetById (id)->HasTarget ());
+  h = tbl.GetById (id);
+  EXPECT_FALSE (h->HasTargets ());
+  h->SetTargets (t);
+  h.reset ();
+
+  /* Targets without any entry that has an ID are none.  */
+  h = tbl.GetById (id);
+  ASSERT_TRUE (h->HasTargets ());
+  t.Clear ();
+  t.add_attacks ();
+  h->SetTargets (t);
+  EXPECT_FALSE (h->HasTargets ());
+  h.reset ();
+
+  EXPECT_FALSE (tbl.GetById (id)->HasTargets ());
 }
+
+#ifdef ENABLE_SLOW_ASSERTS
+
+TEST_F (CharacterTests, TargetsMatchAttacks)
+{
+  auto h = tbl.CreateNew ("domob", Faction::RED);
+  auto* cd = h->MutableProto ().mutable_combat_data ();
+  cd->add_attacks ()->set_range (5);
+  cd->add_attacks ()->set_range (5);
+
+  /* There must be either no targets or one entry per attack.  */
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  h->SetTargets (t);
+  EXPECT_DEATH (h.reset (), "attacks_size");
+
+  t.add_attacks ();
+  h->SetTargets (t);
+}
+
+#endif // ENABLE_SLOW_ASSERTS
 
 TEST_F (CharacterTests, FriendlyTargets)
 {
@@ -487,20 +533,24 @@ TEST_F (CharacterTableTests, QueryWithTarget)
 {
   auto c = tbl.CreateNew ("domob", Faction::RED);
   const auto id1 = c->GetId ();
-  proto::TargetId t;
-  t.set_id (5);
-  c->SetTarget (t);
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (5);
+  c->SetTargets (t);
   c.reset ();
 
-  const auto id2 = tbl.CreateNew ("andy", Faction::GREEN)->GetId ();
+  c = tbl.CreateNew ("andy", Faction::GREEN);
+  const auto id2 = c->GetId ();
+  c->MutableProto ().mutable_combat_data ()->add_attacks ()->set_range (5);
+  c.reset ();
 
   auto res = tbl.QueryWithTarget ();
   ASSERT_TRUE (res.Step ());
   EXPECT_EQ (tbl.GetFromResult (res)->GetOwner (), "domob");
   ASSERT_FALSE (res.Step ());
 
-  tbl.GetById (id1)->ClearTarget ();
-  tbl.GetById (id2)->SetTarget (t);
+  tbl.GetById (id1)->ClearTargets ();
+  tbl.GetById (id2)->SetTargets (t);
 
   res = tbl.QueryWithTarget ();
   ASSERT_TRUE (res.Step ());
@@ -508,7 +558,7 @@ TEST_F (CharacterTableTests, QueryWithTarget)
   ASSERT_FALSE (res.Step ());
 
   tbl.GetById (id1)->SetFriendlyTargets (true);
-  tbl.GetById (id2)->ClearTarget ();
+  tbl.GetById (id2)->ClearTargets ();
 
   res = tbl.QueryWithTarget ();
   ASSERT_TRUE (res.Step ());

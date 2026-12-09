@@ -88,34 +88,12 @@ class CharactersTest (PXTest):
       u"äöü": {"owner": u"äöü"},
     })
 
-    self.mainLogger.info ("Transfering a character...")
-    self.initAccount ("andy", "r")
-    self.generate (1)
-    c = self.getCharacters ()["adam"]
-    cid = c.getId ()
-    c.sendMove ({"send": "andy"})
-    self.generate (1)
-    self.getCharacters ()["andy"].expectPartial ({"id": cid})
-
-    self.mainLogger.info ("Invalid transfers...")
-    self.initAccount ("green", "g")
-    c = self.getCharacters ()["andy"]
-    cid = c.getId ()
-    c.sendMove ({"send": "uninitialised account"})
-    c.sendMove ({"send": "green"})
-    self.generate (1)
-    self.getCharacters ()["andy"].expectPartial ({"id": cid})
-
     self.mainLogger.info ("Non-owner cannot update the character...")
     c = self.getCharacters ()["adam"]
-    self.sendMove ("domob", {"c": {"id": c.getId (), "send": "domob"}})
+    assert c.isInBuilding ()
+    self.sendMove ("domob", {"c": {"id": c.getId (), "xb": {}}})
     self.generate (1)
-    self.expectPartial ({
-      "adam": {"owner": "adam"},
-      "andy": {"owner": "andy"},
-      "": {"owner": ""},
-      u"äöü": {"owner": u"äöü"},
-    })
+    assert self.getCharacters ()["adam"].isInBuilding ()
 
     self.mainLogger.info ("Multiple creations in one transaction...")
     self.initAccount ("domob", "b")
@@ -123,7 +101,7 @@ class CharactersTest (PXTest):
     self.generate (1)
     self.expectPartial ({
       "adam": {"owner": "adam"},
-      "andy": {"owner": "andy"},
+      "adam 2": {"owner": "adam"},
       "": {"owner": ""},
       u"äöü": {"owner": u"äöü"},
       "domob": {"faction": "b"},
@@ -131,16 +109,16 @@ class CharactersTest (PXTest):
     })
 
     self.mainLogger.info ("Updates with ID lists...")
-    self.initAccount ("idlist", "b")
+    names = ["domob", "domob 2"]
+    chars = self.getCharacters ()
+    for nm in names:
+      assert chars[nm].isInBuilding ()
+    ids = [chars[nm].getId () for nm in names]
+    self.sendMove ("domob", {"c": {"id": ids, "xb": {}}})
     self.generate (1)
-    id1 = self.getCharacters ()["domob"].getId ()
-    id2 = self.getCharacters ()["domob 2"].getId ()
-    self.sendMove ("domob", {
-      "c": {"id": [id1, id2], "send": "idlist"},
-    })
-    self.generate (1)
-    self.assertEqual (self.getCharacters ()["idlist"].getId (), id1)
-    self.assertEqual (self.getCharacters ()["idlist 2"].getId (), id2)
+    chars = self.getCharacters ()
+    for nm in names:
+      assert not chars[nm].isInBuilding ()
 
     self.testReorg ()
 

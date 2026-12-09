@@ -31,6 +31,7 @@
 #include "database/fighter.hpp"
 #include "database/ongoing.hpp"
 #include "database/region.hpp"
+#include "database/roconfig.hpp"
 #include "database/target.hpp"
 #include "hexagonal/coord.hpp"
 #include "proto/combat.pb.h"
@@ -80,7 +81,7 @@ protected:
   TestRandom rnd;
 
   CombatTests ()
-    : buildings(db), inventories(db), characters(db), dl(db, 0)
+    : buildings(db), inventories(db), characters(db), dl(db, 0, 1)
   {
     /* Ensure our hardcoded test data for safe zones is correct.  */
     CHECK (ctx.Map ().SafeZones ().IsNoCombat (SAFE));
@@ -167,6 +168,20 @@ protected:
   }
 
   /**
+   * Returns the target IDs of the attacks of a character, with zero for
+   * the attacks without one.
+   */
+  std::vector<Database::IdT>
+  TargetIds (const Database::IdT id)
+  {
+    const auto c = characters.GetById (id);
+    std::vector<Database::IdT> res;
+    for (const auto& t : c->GetTargets ().attacks ())
+      res.push_back (t.id ());
+    return res;
+  }
+
+  /**
    * Expects that a given random instance matches the state of another
    * after using up exactly n times NextInt on it.  rnd will have to be moved
    * in, and will be modified along the way.
@@ -243,13 +258,27 @@ TEST_F (TargetKeyTests, Ordering)
   EXPECT_TRUE (std::is_sorted (fromFighters.begin (), fromFighters.end ()));
 
   std::vector<TargetKey> fromTarget;
-  TargetFinder (db).ProcessL1Targets (HexCoord (0, 0), 10, Faction::GREEN,
-                                      true, false,
-      [&fromTarget] (const HexCoord& c, const proto::TargetId& id)
-        {
-          fromTarget.emplace_back (id);
-        });
+  for (const auto& id : TargetFinder (db).FindInRange (
+                            HexCoord (0, 0), 10, Faction::GREEN, true, false,
+                            proto::TargetId (), TargetFinder::NO_LIMIT))
+    fromTarget.emplace_back (id);
   EXPECT_EQ (fromTarget, fromFighters);
+}
+
+TEST_F (TargetKeyTests, Hashing)
+{
+  const TargetKey a(proto::TargetId::TYPE_CHARACTER, 42);
+  const TargetKey aa(proto::TargetId::TYPE_CHARACTER, 42);
+  const TargetKey b(proto::TargetId::TYPE_BUILDING, 42);
+  const TargetKey c(proto::TargetId::TYPE_CHARACTER, 43);
+
+  std::hash<TargetKey> hasher;
+
+  EXPECT_NE (hasher (a), hasher (b));
+  EXPECT_NE (hasher (a), hasher (c));
+  EXPECT_NE (hasher (b), hasher (c));
+
+  EXPECT_EQ (hasher (a), hasher (aa));
 }
 
 /* ************************************************************************** */
@@ -261,31 +290,31 @@ TEST_F (TargetSelectionTests, NoTargets)
   auto c = characters.CreateNew ("domob", Faction::RED);
   const auto id1 = c->GetId ();
   c->SetPosition (HexCoord (-10, 0));
-  proto::TargetId t;
-  t.set_id (42);
-  c->SetTarget (t);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  c->SetTargets (t);
   AddAttack (*c).set_range (10);
   c.reset ();
 
   c = characters.CreateNew ("domob",Faction::RED);
   const auto id2 = c->GetId ();
   c->SetPosition (HexCoord (-10, 1));
-  c->SetTarget (t);
+  c->SetTargets (t);
   AddAttack (*c).set_range (10);
   c.reset ();
 
   c = characters.CreateNew ("domob", Faction::GREEN);
   const auto id3 = c->GetId ();
   c->SetPosition (HexCoord (10, 0));
-  c->SetTarget (t);
+  c->SetTargets (t);
   AddAttack (*c).set_range (10);
   c.reset ();
 
   FindCombatTargets (db, rnd, ctx);
 
-  EXPECT_FALSE (characters.GetById (id1)->HasTarget ());
-  EXPECT_FALSE (characters.GetById (id2)->HasTarget ());
-  EXPECT_FALSE (characters.GetById (id3)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (id1)->HasTargets ());
+  EXPECT_FALSE (characters.GetById (id2)->HasTargets ());
+  EXPECT_FALSE (characters.GetById (id3)->HasTargets ());
 }
 
 TEST_F (TargetSelectionTests, ClosestTarget)
@@ -308,17 +337,121 @@ TEST_F (TargetSelectionTests, ClosestTarget)
   c.reset ();
 
   /* Since target selection is randomised, run this multiple times to ensure
-     that we always pick the same target (single closest one).  */
+     that we always pick the same target (single closest one).  The target
+     is cleared each time, so that it is picked again rather than kept.  */
   for (unsigned i = 0; i < 100; ++i)
     {
+      characters.GetById (idFighter)->ClearTargets ();
       FindCombatTargets (db, rnd, ctx);
 
       c = characters.GetById (idFighter);
-      const auto& t = c->GetTarget ();
+      const auto& t = c->GetTargets ().attacks (0);
       EXPECT_EQ (t.type (), proto::TargetId::TYPE_CHARACTER);
       EXPECT_EQ (t.id (), idTarget);
       c.reset ();
     }
+}
+
+TEST_F (TargetSelectionTests, KeepsTargets)
+{
+  auto c = characters.CreateNew ("red", Faction::RED);
+  const auto idFighter = c->GetId ();
+  c->SetPosition (HexCoord (0, 0));
+  AddAttack (*c).set_range (10);
+  AddAttack (*c).set_range (5);
+  c.reset ();
+
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idFirst = c->GetId ();
+  c->SetPosition (HexCoord (4, 0));
+  NoAttacks (*c);
+  c.reset ();
+
+  FindCombatTargets (db, rnd, ctx);
+  ASSERT_THAT (TargetIds (idFighter), ElementsAre (idFirst, idFirst));
+
+  /* A closer enemy does not make the attacks switch, and keeping their
+     targets needs no random number.  */
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idSecond = c->GetId ();
+  c->SetPosition (HexCoord (1, 0));
+  NoAttacks (*c);
+  c.reset ();
+  auto branched = rnd.BranchOff ("branch");
+  FindCombatTargets (db, branched, ctx);
+  ExpectRandomRolls (branched, rnd.BranchOff ("branch"), 0);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idFirst, idFirst));
+
+  /* Each attack picks a new target only once its own is out of range, which
+     needs a random number just for that attack.  */
+  characters.GetById (idFirst)->SetPosition (HexCoord (7, 0));
+  branched = rnd.BranchOff ("branch");
+  FindCombatTargets (db, branched, ctx);
+  ExpectRandomRolls (branched, rnd.BranchOff ("branch"), 1);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idFirst, idSecond));
+
+  characters.GetById (idFirst)->SetPosition (HexCoord (11, 0));
+  FindCombatTargets (db, rnd, ctx);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idSecond, idSecond));
+
+  /* A target that is gone (e.g. killed) is replaced.  */
+  characters.GetById (idFirst)->SetPosition (HexCoord (4, 0));
+  characters.DeleteById (idSecond);
+  FindCombatTargets (db, rnd, ctx);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idFirst, idFirst));
+}
+
+TEST_F (TargetSelectionTests, MenteconBreaksLocks)
+{
+  auto c = characters.CreateNew ("red", Faction::RED);
+  const auto idFighter = c->GetId ();
+  c->SetPosition (HexCoord (0, 0));
+  AddAttack (*c).set_range (10);
+  AddAttack (*c).set_range (5);
+  c.reset ();
+
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idFirst = c->GetId ();
+  c->SetPosition (HexCoord (4, 0));
+  NoAttacks (*c);
+  c.reset ();
+
+  FindCombatTargets (db, rnd, ctx);
+  ASSERT_THAT (TargetIds (idFighter), ElementsAre (idFirst, idFirst));
+
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idSecond = c->GetId ();
+  c->SetPosition (HexCoord (2, 0));
+  NoAttacks (*c);
+  c.reset ();
+
+  c = characters.CreateNew ("red", Faction::RED);
+  const auto idFriendly = c->GetId ();
+  c->SetPosition (HexCoord (1, 0));
+  NoAttacks (*c);
+  c.reset ();
+
+  FindCombatTargets (db, rnd, ctx);
+  ASSERT_THAT (TargetIds (idFighter), ElementsAre (idFirst, idFirst));
+
+  /* While confused, the attacks pick the closest target in every block,
+     including friendlies.  */
+  characters.GetById (idFighter)->MutableEffects ().set_mentecon (true);
+  FindCombatTargets (db, rnd, ctx);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idFriendly, idFriendly));
+
+  characters.GetById (idFriendly)->SetPosition (HexCoord (8, 0));
+  FindCombatTargets (db, rnd, ctx);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idSecond, idSecond));
+
+  characters.GetById (idFriendly)->SetPosition (HexCoord (1, 0));
+  FindCombatTargets (db, rnd, ctx);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idFriendly, idFriendly));
+
+  /* Once the effect is gone, they lock on to the closest enemy.  */
+  characters.GetById (idFighter)->MutableEffects ().clear_mentecon ();
+  FindCombatTargets (db, rnd, ctx);
+  EXPECT_THAT (TargetIds (idFighter), ElementsAre (idSecond, idSecond));
 }
 
 TEST_F (TargetSelectionTests, ZeroRange)
@@ -337,14 +470,14 @@ TEST_F (TargetSelectionTests, ZeroRange)
 
   FindCombatTargets (db, rnd, ctx);
 
-  EXPECT_FALSE (characters.GetById (idFighter)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (idFighter)->HasTargets ());
   characters.GetById (idTarget)->SetPosition (HexCoord (0, 0));
 
   FindCombatTargets (db, rnd, ctx);
 
   c = characters.GetById (idFighter);
-  ASSERT_TRUE (c->HasTarget ());
-  const auto& t = c->GetTarget ();
+  ASSERT_TRUE (c->HasTargets ());
+  const auto& t = c->GetTargets ().attacks (0);
   EXPECT_EQ (t.type (), proto::TargetId::TYPE_CHARACTER);
   EXPECT_EQ (t.id (), idTarget);
 }
@@ -382,7 +515,7 @@ TEST_F (TargetSelectionTests, FriendlyAttacks)
 
   c = characters.GetById (idOutOfRange);
   EXPECT_FALSE (c->HasFriendlyTargets ());
-  EXPECT_TRUE (c->HasTarget ());
+  EXPECT_TRUE (c->HasTargets ());
 }
 
 TEST_F (TargetSelectionTests, Mentecon)
@@ -406,22 +539,20 @@ TEST_F (TargetSelectionTests, Mentecon)
   c.reset ();
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_FALSE (characters.GetById (idTargetsFriendly)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (idTargetsFriendly)->HasTargets ());
   EXPECT_FALSE (characters.GetById (idEnemyAsFriendlyTarget)
                   ->HasFriendlyTargets ());
-  EXPECT_EQ (characters.GetById (idEnemy)->GetTarget ().id (),
-             idEnemyAsFriendlyTarget);
+  EXPECT_THAT (TargetIds (idEnemy), ElementsAre (idEnemyAsFriendlyTarget));
 
   for (const auto id : {idTargetsFriendly, idEnemyAsFriendlyTarget, idEnemy})
     characters.GetById (id)->MutableEffects ().set_mentecon (true);
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_EQ (characters.GetById (idTargetsFriendly)->GetTarget ().id (),
-             idEnemyAsFriendlyTarget);
+  EXPECT_THAT (TargetIds (idTargetsFriendly),
+               ElementsAre (idEnemyAsFriendlyTarget));
   EXPECT_TRUE (characters.GetById (idEnemyAsFriendlyTarget)
                   ->HasFriendlyTargets ());
-  EXPECT_EQ (characters.GetById (idEnemy)->GetTarget ().id (),
-             idEnemyAsFriendlyTarget);
+  EXPECT_THAT (TargetIds (idEnemy), ElementsAre (idEnemyAsFriendlyTarget));
 }
 
 TEST_F (TargetSelectionTests, WithBuildings)
@@ -453,12 +584,12 @@ TEST_F (TargetSelectionTests, WithBuildings)
   FindCombatTargets (db, rnd, ctx);
 
   c = characters.GetById (idChar);
-  const auto* t = &c->GetTarget ();
+  const auto* t = &c->GetTargets ().attacks (0);
   EXPECT_EQ (t->type (), proto::TargetId::TYPE_BUILDING);
   EXPECT_EQ (t->id (), idBuilding);
 
   b = buildings.GetById (idBuilding);
-  t = &b->GetTarget ();
+  t = &b->GetTargets ().attacks (0);
   EXPECT_EQ (t->type (), proto::TargetId::TYPE_CHARACTER);
   EXPECT_EQ (t->id (), idChar);
 }
@@ -468,9 +599,9 @@ TEST_F (TargetSelectionTests, InsideBuildings)
   auto c = characters.CreateNew ("domob", Faction::RED);
   const auto id1 = c->GetId ();
   c->SetPosition (HexCoord (0, 0));
-  proto::TargetId t;
-  t.set_id (42);
-  c->SetTarget (t);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  c->SetTargets (t);
   AddAttack (*c).set_range (10);
   c.reset ();
 
@@ -486,8 +617,8 @@ TEST_F (TargetSelectionTests, InsideBuildings)
 
   FindCombatTargets (db, rnd, ctx);
 
-  EXPECT_FALSE (characters.GetById (id1)->HasTarget ());
-  EXPECT_FALSE (characters.GetById (id2)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (id1)->HasTargets ());
+  EXPECT_FALSE (characters.GetById (id2)->HasTargets ());
 }
 
 TEST_F (TargetSelectionTests, SafeZone)
@@ -495,9 +626,10 @@ TEST_F (TargetSelectionTests, SafeZone)
   auto c = characters.CreateNew ("domob", Faction::RED);
   const auto idSafe = c->GetId ();
   c->SetPosition (SAFE);
-  proto::TargetId t;
-  t.set_id (42);
-  c->SetTarget (t);
+  proto::AttackTargets t;
+  t.add_attacks ()->set_id (42);
+  t.add_attacks ();
+  c->SetTargets (t);
   c->SetFriendlyTargets (true);
   AddAttack (*c).set_range (10);
   AddFriendlyAttack (*c).set_area (10);
@@ -527,12 +659,12 @@ TEST_F (TargetSelectionTests, SafeZone)
   FindCombatTargets (db, rnd, ctx);
 
   c = characters.GetById (idSafe);
-  EXPECT_FALSE (c->HasTarget ());
+  EXPECT_FALSE (c->HasTargets ());
   EXPECT_FALSE (c->HasFriendlyTargets ());
 
   c = characters.GetById (idAttacker);
-  ASSERT_TRUE (c->HasTarget ());
-  EXPECT_EQ (c->GetTarget ().id (), idTarget);
+  ASSERT_TRUE (c->HasTargets ());
+  EXPECT_EQ (c->GetTargets ().attacks (0).id (), idTarget);
   EXPECT_FALSE (c->HasFriendlyTargets ());
 }
 
@@ -554,11 +686,13 @@ TEST_F (TargetSelectionTests, MultipleAttacks)
   FindCombatTargets (db, rnd, ctx);
 
   c = characters.GetById (id1);
-  const auto& t = c->GetTarget ();
-  EXPECT_EQ (t.type (), proto::TargetId::TYPE_CHARACTER);
-  EXPECT_EQ (t.id (), id2);
+  const auto& t = c->GetTargets ();
+  ASSERT_EQ (t.attacks_size (), 2);
+  EXPECT_FALSE (t.attacks (0).has_id ());
+  EXPECT_EQ (t.attacks (1).type (), proto::TargetId::TYPE_CHARACTER);
+  EXPECT_EQ (t.attacks (1).id (), id2);
 
-  EXPECT_FALSE (characters.GetById (id2)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (id2)->HasTargets ());
 }
 
 TEST_F (TargetSelectionTests, OnlyAreaAttacks)
@@ -578,11 +712,11 @@ TEST_F (TargetSelectionTests, OnlyAreaAttacks)
   FindCombatTargets (db, rnd, ctx);
 
   c = characters.GetById (id1);
-  const auto& t = c->GetTarget ();
+  const auto& t = c->GetTargets ().attacks (0);
   EXPECT_EQ (t.type (), proto::TargetId::TYPE_CHARACTER);
   EXPECT_EQ (t.id (), id2);
 
-  EXPECT_FALSE (characters.GetById (id2)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (id2)->HasTargets ());
 }
 
 TEST_F (TargetSelectionTests, Randomisation)
@@ -614,13 +748,16 @@ TEST_F (TargetSelectionTests, Randomisation)
       FindCombatTargets (db, rnd, ctx);
 
       c = characters.GetById (idFighter);
-      const auto& t = c->GetTarget ();
+      const auto& t = c->GetTargets ().attacks (0);
       EXPECT_EQ (t.type (), proto::TargetId::TYPE_CHARACTER);
 
       const auto mit = targetMap.find (t.id ());
       ASSERT_NE (mit, targetMap.end ());
       ++cnt[mit->second];
 
+      /* Without a target, the next round picks a new one rather than
+         keeping this.  */
+      c->ClearTargets ();
       c.reset ();
     }
 
@@ -628,6 +765,68 @@ TEST_F (TargetSelectionTests, Randomisation)
     {
       LOG (INFO) << "Target " << i << " was selected " << cnt[i] << " times";
       EXPECT_GE (cnt[i], threshold);
+    }
+}
+
+TEST_F (TargetSelectionTests, IndependentPicks)
+{
+  constexpr unsigned rolls = 1'000;
+  /* Each of the four combinations of targets should come up a quarter
+     of the time.  */
+  constexpr unsigned threshold = rolls / 4 * 80 / 100;
+
+  auto c = characters.CreateNew ("red", Faction::RED);
+  const auto idFighter = c->GetId ();
+  c->SetPosition (HexCoord (0, 0));
+  AddAttack (*c).set_range (10);
+  AddAttack (*c).set_range (10);
+  c.reset ();
+
+  std::vector<Database::IdT> enemies;
+  for (unsigned i = 0; i < 2; ++i)
+    {
+      c = characters.CreateNew ("green", Faction::GREEN);
+      enemies.push_back (c->GetId ());
+      c->SetPosition (HexCoord (1, 1));
+      NoAttacks (*c);
+      c.reset ();
+    }
+
+  /* Attacks with the same range pick their targets with a roll each.  */
+  auto branched = rnd.BranchOff ("branch");
+  FindCombatTargets (db, branched, ctx);
+  ExpectRandomRolls (branched, rnd.BranchOff ("branch"), 2);
+
+  std::map<std::vector<Database::IdT>, unsigned> cnt;
+  for (unsigned i = 0; i < rolls; ++i)
+    {
+      characters.GetById (idFighter)->ClearTargets ();
+      FindCombatTargets (db, rnd, ctx);
+      ++cnt[TargetIds (idFighter)];
+    }
+
+  ASSERT_EQ (cnt.size (), 4);
+  for (const auto& entry : cnt)
+    {
+      LOG (INFO)
+          << "Targets " << entry.first[0] << " and " << entry.first[1]
+          << " were selected " << entry.second << " times";
+      EXPECT_GE (entry.second, threshold);
+    }
+
+  /* The first roll is for the first attack and the second for the second,
+     each picking among the closest enemies in the order of their IDs.  */
+  for (unsigned i = 0; i < 10; ++i)
+    {
+      characters.GetById (idFighter)->ClearTargets ();
+      const std::string key = "order " + std::to_string (i);
+      branched = rnd.BranchOff (key);
+      FindCombatTargets (db, branched, ctx);
+
+      auto expected = rnd.BranchOff (key);
+      const auto first = enemies[expected.NextInt (enemies.size ())];
+      const auto second = enemies[expected.NextInt (enemies.size ())];
+      EXPECT_THAT (TargetIds (idFighter), ElementsAre (first, second));
     }
 }
 
@@ -658,9 +857,9 @@ TEST_F (TargetSelectionTests, LowHpBoost)
   c.reset ();
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_FALSE (characters.GetById (idNormal)->HasTarget ());
-  EXPECT_EQ (characters.GetById (idBoosted)->GetTarget ().id (), idNormal);
-  EXPECT_EQ (characters.GetById (idArea)->GetTarget ().id (), idNormal);
+  EXPECT_FALSE (characters.GetById (idNormal)->HasTargets ());
+  EXPECT_THAT (TargetIds (idBoosted), ElementsAre (idNormal));
+  EXPECT_THAT (TargetIds (idArea), ElementsAre (idNormal));
 }
 
 TEST_F (TargetSelectionTests, CombatEffect)
@@ -680,8 +879,8 @@ TEST_F (TargetSelectionTests, CombatEffect)
   c.reset ();
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_FALSE (characters.GetById (id1)->HasTarget ());
-  EXPECT_EQ (characters.GetById (id2)->GetTarget ().id (), id1);
+  EXPECT_FALSE (characters.GetById (id1)->HasTargets ());
+  EXPECT_THAT (TargetIds (id2), ElementsAre (id1));
 }
 
 TEST_F (TargetSelectionTests, RangeReducedBelowZero)
@@ -704,8 +903,8 @@ TEST_F (TargetSelectionTests, RangeReducedBelowZero)
   c.reset ();
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_FALSE (characters.GetById (id1)->HasTarget ());
-  EXPECT_FALSE (characters.GetById (id2)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (id1)->HasTargets ());
+  EXPECT_FALSE (characters.GetById (id2)->HasTargets ());
 }
 
 TEST_F (TargetSelectionTests, NoRandomNumbersRequested)
@@ -836,6 +1035,9 @@ class DealDamageTests : public CombatTests
 
 protected:
 
+  /** The fighters that have regenerated in the last damage step.  */
+  std::set<TargetKey> regenerated;
+
   /**
    * Adds an attack with the given range and damage.  Returns a reference
    * to the added Attack proto so it can be further tweaked.
@@ -873,7 +1075,19 @@ protected:
   FindTargetsAndDamage ()
   {
     FindCombatTargets (db, rnd, ctx);
-    return DealCombatDamage (db, dl, rnd, ctx);
+    regenerated.clear ();
+    return DealCombatDamage (db, dl, rnd, ctx, regenerated);
+  }
+
+  /**
+   * Stores the given config (as an admin command does) and lets the
+   * context use it.
+   */
+  void
+  SetConfig (const proto::ConfigData& cfg)
+  {
+    RoConfigStorage (db).Set (cfg);
+    ctx.SetRoConfig (RoConfigStorage (db).Load (ctx.Chain ()));
   }
 
 };
@@ -913,6 +1127,63 @@ TEST_F (DealDamageTests, OnlyAttacksInRange)
   EXPECT_EQ (characters.GetById (idTarget)->GetHP ().armour (), 8);
 }
 
+TEST_F (DealDamageTests, EachAttackHitsItsTarget)
+{
+  /* The long attack locks on to an enemy far away.  Once another comes into
+     range of the short attack, that attack targets it while the long one
+     stays locked on, and each hits its own target.  */
+  auto c = characters.CreateNew ("red", Faction::RED);
+  const auto idAttacker = c->GetId ();
+  AddAttack (*c, 10, 1, 1);
+  AddAttack (*c, 2, 2, 2);
+  c.reset ();
+
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idFar = c->GetId ();
+  c->SetPosition (HexCoord (8, 0));
+  NoAttacks (*c);
+  SetHp (*c, 0, 100, 0, 100);
+  c.reset ();
+
+  FindTargetsAndDamage ();
+  EXPECT_THAT (TargetIds (idAttacker), ElementsAre (idFar, 0));
+  EXPECT_EQ (characters.GetById (idFar)->GetHP ().armour (), 99);
+
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idNear = c->GetId ();
+  c->SetPosition (HexCoord (1, 0));
+  NoAttacks (*c);
+  SetHp (*c, 0, 100, 0, 100);
+  c.reset ();
+
+  FindTargetsAndDamage ();
+  EXPECT_THAT (TargetIds (idAttacker), ElementsAre (idFar, idNear));
+  EXPECT_EQ (characters.GetById (idFar)->GetHP ().armour (), 98);
+  EXPECT_EQ (characters.GetById (idNear)->GetHP ().armour (), 98);
+}
+
+TEST_F (DealDamageTests, SelfCentredAreaAttack)
+{
+  /* An area attack centred on the attacker gets a target as well, which
+     is the only one here and makes the attacker deal damage.  */
+  auto c = characters.CreateNew ("red", Faction::RED);
+  const auto idAttacker = c->GetId ();
+  AddAttack (*c, 1, 1, 1);
+  AddAreaAttack (*c, 5, 2, 2);
+  c.reset ();
+
+  c = characters.CreateNew ("green", Faction::GREEN);
+  const auto idTarget = c->GetId ();
+  c->SetPosition (HexCoord (3, 0));
+  NoAttacks (*c);
+  SetHp (*c, 0, 100, 0, 100);
+  c.reset ();
+
+  FindTargetsAndDamage ();
+  EXPECT_THAT (TargetIds (idAttacker), ElementsAre (0, idTarget));
+  EXPECT_EQ (characters.GetById (idTarget)->GetHP ().armour (), 98);
+}
+
 TEST_F (DealDamageTests, AreaAttacks)
 {
   auto c = characters.CreateNew ("red", Faction::RED);
@@ -930,7 +1201,11 @@ TEST_F (DealDamageTests, AreaAttacks)
     }
 
   /* The single attack should do randomised but per-turn consistent damage
-     to all of the targets.  */
+     to all of the targets it hits.  They are all at the same distance, so it
+     hits the first ones by ID up to the limit.  */
+  const unsigned limit = ctx.RoConfig ()->params ().max_area_targets ();
+  ASSERT_GT (limit, 0);
+  ASSERT_LT (limit, idTargets.size ());
 
   unsigned cnt[] = {0, 0, 0};
   constexpr unsigned trials = 100;
@@ -940,8 +1215,9 @@ TEST_F (DealDamageTests, AreaAttacks)
       FindTargetsAndDamage ();
 
       const auto newHP = characters.GetById (idTargets[0])->GetHP ().armour ();
-      for (const auto id : idTargets)
-        ASSERT_EQ (characters.GetById (id)->GetHP ().armour (), newHP);
+      for (unsigned j = 0; j < idTargets.size (); ++j)
+        ASSERT_EQ (characters.GetById (idTargets[j])->GetHP ().armour (),
+                   j < limit ? newHP : 1'000);
 
       ++cnt[oldHP - newHP];
     }
@@ -949,6 +1225,36 @@ TEST_F (DealDamageTests, AreaAttacks)
   EXPECT_EQ (cnt[1] + cnt[2], trials);
   EXPECT_GT (cnt[1], 0);
   EXPECT_GT (cnt[2], 0);
+}
+
+TEST_F (DealDamageTests, AreaAttackHitsTheClosest)
+{
+  const unsigned limit = ctx.RoConfig ()->params ().max_area_targets ();
+  ASSERT_GT (limit, 1);
+
+  auto c = characters.CreateNew ("red", Faction::RED);
+  AddAreaAttack (*c, 10, 1, 1);
+  c.reset ();
+
+  /* Two targets at distance 2, created first so that they come first by ID,
+     and then one less than the limit at distance 1.  The attack hits all of
+     the closer ones and the first of the farther ones.  */
+  std::vector<Database::IdT> far, near;
+  for (unsigned i = 0; i < 2 + (limit - 1); ++i)
+    {
+      c = characters.CreateNew ("green", Faction::GREEN);
+      (i < 2 ? far : near).push_back (c->GetId ());
+      c->SetPosition (HexCoord (i < 2 ? 2 : 1, 0));
+      NoAttacks (*c);
+      SetHp (*c, 0, 10, 0, 10);
+      c.reset ();
+    }
+
+  FindTargetsAndDamage ();
+  for (const auto id : near)
+    EXPECT_EQ (characters.GetById (id)->GetHP ().armour (), 9);
+  EXPECT_EQ (characters.GetById (far[0])->GetHP ().armour (), 9);
+  EXPECT_EQ (characters.GetById (far[1])->GetHP ().armour (), 10);
 }
 
 TEST_F (DealDamageTests, AreaAroundTarget)
@@ -1067,10 +1373,11 @@ TEST_F (DealDamageTests, HitMissChance)
     FindTargetsAndDamage ();
 
   /* The nearer target is affected by both attacks.  The hit chance for
-     the directed attack is 1/4, and for the area attack 1/8.  The further
-     target is affected by the area attack only, with a chance of 1/4.  */
-  constexpr auto expectedTarget = trials / 4 + trials / 8;
-  constexpr auto expectedArea = trials / 4;
+     the directed attack is 24% (its base chance 100 / 8 rounds down to 12%
+     and is doubled), and for the area attack 12%.  The further target is
+     affected by the area attack only, with a chance of 24%.  */
+  constexpr auto expectedTarget = trials * 36 / 100;
+  constexpr auto expectedArea = trials * 24 / 100;
 
   c = characters.GetById (idTarget);
   EXPECT_GT (maxHp - c->GetHP ().armour (), expectedTarget - eps);
@@ -1202,18 +1509,13 @@ TEST_F (DealDamageTests, TargetEnteredBuilding)
   SetHp (*c, 0, 10, 0, 10);
   c.reset ();
 
-  const auto targetOf = [this] (const Database::IdT id)
-    {
-      return characters.GetById (id)->GetTarget ().id ();
-    };
-
   FindCombatTargets (db, rnd, ctx);
-  ASSERT_EQ (targetOf (idAttacker), idTarget);
-  ASSERT_EQ (targetOf (idHealer), idTarget);
+  ASSERT_THAT (TargetIds (idAttacker), ElementsAre (idTarget, idTarget));
+  ASSERT_THAT (TargetIds (idHealer), ElementsAre (0, idTarget));
   ASSERT_TRUE (characters.GetById (idHealer)->HasFriendlyTargets ());
   characters.GetById (idTarget)->SetBuildingId (42);
 
-  DealCombatDamage (db, dl, rnd, ctx);
+  DealCombatDamage (db, dl, rnd, ctx, regenerated);
   EXPECT_EQ (characters.GetById (idTarget)->GetHP ().armour (), 10);
   EXPECT_EQ (characters.GetById (idOther)->GetHP ().armour (), 9);
   EXPECT_EQ (characters.GetById (idAttacker)
@@ -1221,8 +1523,8 @@ TEST_F (DealDamageTests, TargetEnteredBuilding)
              50);
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_EQ (targetOf (idAttacker), idOther);
-  EXPECT_EQ (targetOf (idHealer), idOther);
+  EXPECT_THAT (TargetIds (idAttacker), ElementsAre (idOther, idOther));
+  EXPECT_THAT (TargetIds (idHealer), ElementsAre (0, idOther));
 }
 
 TEST_F (DealDamageTests, TargetInNoCombatZone)
@@ -1256,15 +1558,15 @@ TEST_F (DealDamageTests, TargetInNoCombatZone)
   c.reset ();
 
   FindCombatTargets (db, rnd, ctx);
-  ASSERT_EQ (characters.GetById (idAttacker)->GetTarget ().id (), idTarget);
+  ASSERT_THAT (TargetIds (idAttacker), ElementsAre (idTarget, idTarget));
   characters.GetById (idTarget)->SetPosition (SAFE);
 
-  DealCombatDamage (db, dl, rnd, ctx);
+  DealCombatDamage (db, dl, rnd, ctx, regenerated);
   EXPECT_EQ (characters.GetById (idTarget)->GetHP ().armour (), 10);
   EXPECT_EQ (characters.GetById (idOther)->GetHP ().armour (), 9);
 
   FindCombatTargets (db, rnd, ctx);
-  EXPECT_EQ (characters.GetById (idAttacker)->GetTarget ().id (), idOther);
+  EXPECT_THAT (TargetIds (idAttacker), ElementsAre (idOther, idOther));
 }
 
 TEST_F (DealDamageTests, ReceivedDamageModifier)
@@ -1695,6 +1997,52 @@ TEST_F (DealDamageTests, HitChanceReducedByEffect)
   EXPECT_LT (c->GetHP ().armour (), expected + eps);
 }
 
+TEST_F (DealDamageTests, SurvivorsRegenerate)
+{
+  /* All fighters have a max shield of 100 (and no armour), and regenerate
+     one shield point per block.  */
+  const auto create = [this] (const Faction f, const unsigned shield)
+    {
+      auto c = characters.CreateNew ("domob", f);
+      NoAttacks (*c);
+      SetHp (*c, shield, 0, 100, 0);
+      c->MutableRegenData ().mutable_regeneration_mhp ()->set_shield (1'000);
+      return c->GetId ();
+    };
+  const auto getShield = [this] (const Database::IdT id)
+    {
+      return characters.GetById (id)->GetHP ().shield ();
+    };
+
+  const auto idAttacker = create (Faction::RED, 50);
+  AddAreaAttack (*characters.GetById (idAttacker), 1, 10, 10);
+  const auto idIdle = create (Faction::RED, 50);
+  const auto idSurvivor = create (Faction::GREEN, 50);
+  const auto idDead = create (Faction::GREEN, 5);
+
+  /* The fighters of the damage step regenerate right in it, unless
+     they died.  */
+  EXPECT_THAT (FindTargetsAndDamage (), ElementsAre (
+    TargetKey (proto::TargetId::TYPE_CHARACTER, idDead)
+  ));
+  EXPECT_THAT (regenerated, ElementsAre (
+    TargetKey (proto::TargetId::TYPE_CHARACTER, idAttacker),
+    TargetKey (proto::TargetId::TYPE_CHARACTER, idSurvivor)
+  ));
+  EXPECT_EQ (getShield (idAttacker), 51);
+  EXPECT_EQ (getShield (idIdle), 50);
+  EXPECT_EQ (getShield (idSurvivor), 41);
+  EXPECT_EQ (getShield (idDead), 0);
+
+  /* RegenerateHP is then for all others.  The dead have been removed
+     before it runs.  */
+  characters.DeleteById (idDead);
+  RegenerateHP (db, regenerated);
+  EXPECT_EQ (getShield (idAttacker), 51);
+  EXPECT_EQ (getShield (idIdle), 51);
+  EXPECT_EQ (getShield (idSurvivor), 41);
+}
+
 /* ************************************************************************** */
 
 using GainHpTests = DealDamageTests;
@@ -1765,7 +2113,7 @@ TEST_F (GainHpTests, FullShieldHasNoMilliHp)
   c.reset ();
 
   FindTargetsAndDamage ();
-  RegenerateHP (db);
+  RegenerateHP (db, regenerated);
 
   c = characters.GetById (idAttacker);
   EXPECT_EQ (c->GetHP ().shield (), 100);
@@ -2104,7 +2452,45 @@ TEST_F (LowHpBoostTests, BasedOnOriginalHp)
 
 /* ************************************************************************** */
 
-using SelfDestructTests = DealDamageTests;
+class SelfDestructTests : public DealDamageTests
+{
+
+protected:
+
+  /**
+   * Sets up a self-destruct next to its killer and the given number of
+   * enemies one further away, and returns their IDs.  The killer is hit
+   * first, as the closest, and then the enemies by ID.
+   */
+  std::vector<Database::IdT>
+  AddVictims (const unsigned n)
+  {
+    auto c = characters.CreateNew ("red", Faction::RED);
+    SetHp (*c, 0, 1, 0, 1);
+    AddSelfDestruct (*c, 10, 5);
+    c.reset ();
+
+    c = characters.CreateNew ("green", Faction::GREEN);
+    c->SetPosition (HexCoord (1, 0));
+    SetHp (*c, 0, 100, 0, 100);
+    AddAttack (*c, 5, 1, 1);
+    c.reset ();
+
+    std::vector<Database::IdT> victims;
+    for (unsigned i = 0; i < n; ++i)
+      {
+        c = characters.CreateNew ("green", Faction::GREEN);
+        victims.push_back (c->GetId ());
+        c->SetPosition (HexCoord (2, 0));
+        SetHp (*c, 0, 100, 0, 100);
+        NoAttacks (*c);
+        c.reset ();
+      }
+
+    return victims;
+  }
+
+};
 
 TEST_F (SelfDestructTests, Basic)
 {
@@ -2140,6 +2526,33 @@ TEST_F (SelfDestructTests, Basic)
   ));
   EXPECT_EQ (characters.GetById (idAlive)->GetHP ().armour (), 70);
   EXPECT_EQ (characters.GetById (idStandby)->GetHP ().armour (), 100);
+}
+
+TEST_F (SelfDestructTests, LimitedTargets)
+{
+  /* A self-destruct hits at most max_self_destruct_targets:  its killer
+     (the closest) and then the first victims by ID.  */
+  const unsigned limit
+      = ctx.RoConfig ()->params ().max_self_destruct_targets ();
+  ASSERT_GT (limit, 1);
+
+  const auto victims = AddVictims (limit + 2);
+  FindTargetsAndDamage ();
+  for (unsigned i = 0; i < victims.size (); ++i)
+    EXPECT_EQ (characters.GetById (victims[i])->GetHP ().armour (),
+               i + 1 < limit ? 95 : 100);
+}
+
+TEST_F (SelfDestructTests, NoLimit)
+{
+  auto modified = *ctx.RoConfig ();
+  modified.mutable_params ()->clear_max_self_destruct_targets ();
+  SetConfig (modified);
+
+  const auto victims = AddVictims (20);
+  FindTargetsAndDamage ();
+  for (const auto id : victims)
+    EXPECT_EQ (characters.GetById (id)->GetHP ().armour (), 95);
 }
 
 TEST_F (SelfDestructTests, StackingAndLowHpBoost)
@@ -2364,7 +2777,7 @@ protected:
     FindCombatTargets (db, rnd, ctx);
 
     auto branched = rnd.BranchOff ("branch");
-    DealCombatDamage (db, dl, branched, ctx);
+    DealCombatDamage (db, dl, branched, ctx, regenerated);
     ExpectRandomRolls (branched, rnd.BranchOff ("branch"), n);
   }
 
@@ -2520,7 +2933,136 @@ TEST_F (DamagingRandomRollsTests, HitMissForEachTarget)
       c.reset ();
     }
 
-  ExpectRollsForDamaging (1 + 10);
+  /* Only up to the limit of them are hit.  */
+  const unsigned limit = ctx.RoConfig ()->params ().max_area_targets ();
+  ASSERT_GT (limit, 0);
+  ExpectRollsForDamaging (1 + std::min (10u, limit));
+}
+
+/**
+ * Tests of the limits on area targets, also with other parameters than
+ * the compiled ones.
+ */
+class AreaTargetsTests : public DamagingRandomRollsTests
+{
+
+protected:
+
+  /**
+   * Adds an attacker with the given number of area attacks, and the given
+   * number of targets in their area.  Each attack rolls its damage and the
+   * hit chance for each target it hits.
+   */
+  void
+  AddAttackerAndTargets (const unsigned attacks, const unsigned targets)
+  {
+    auto c = characters.CreateNew ("attacker", Faction::RED);
+    c->SetPosition (HexCoord (0, 0));
+    for (unsigned i = 0; i < attacks; ++i)
+      AddAreaAttack (*c, 10, 1, 1).mutable_damage ()->set_weapon_size (10);
+    c.reset ();
+
+    for (unsigned i = 0; i < targets; ++i)
+      {
+        c = characters.CreateNew ("target", Faction::GREEN);
+        c->SetPosition (HexCoord (5, 0));
+        c->MutableProto ().mutable_combat_data ()->set_target_size (1);
+        NoAttacks (*c);
+        c.reset ();
+      }
+  }
+
+};
+
+TEST_F (AreaTargetsTests, SplitBetweenAttacks)
+{
+  /* A fighter's area attacks split max_area_targets_per_fighter evenly
+     between them, the first ones getting one more if it does not divide
+     evenly, so that together they hit exactly that many.  */
+  const auto& p = ctx.RoConfig ()->params ();
+  const unsigned perFighter = p.max_area_targets_per_fighter ();
+  ASSERT_NE (perFighter % 3, 0);
+  ASSERT_LT (perFighter / 3 + 1, p.max_area_targets ());
+
+  AddAttackerAndTargets (3, 10);
+  ExpectRollsForDamaging (3 + perFighter);
+}
+
+TEST_F (AreaTargetsTests, FighterLimitBelowAttacks)
+{
+  /* If the fighter's limit is less than its number of area attacks, the
+     last ones hit nothing (and do not even roll their damage).  */
+  auto modified = *ctx.RoConfig ();
+  modified.mutable_params ()->set_max_area_targets_per_fighter (2);
+  SetConfig (modified);
+  AddAttackerAndTargets (3, 10);
+  ExpectRollsForDamaging (2 * (1 + 1));
+}
+
+TEST_F (AreaTargetsTests, FighterLimitCoversFriendlyAttacks)
+{
+  /* Area attacks on enemies and friendlies share the fighter's limit, in
+     the order of its attacks.  */
+  auto modified = *ctx.RoConfig ();
+  modified.mutable_params ()->set_max_area_targets_per_fighter (1);
+  SetConfig (modified);
+
+  auto c = characters.CreateNew ("attacker", Faction::RED);
+  c->SetPosition (HexCoord (0, 0));
+  SetHp (*c, 0, 100, 0, 100);
+  AddAreaAttack (*c, 10, 1, 1);
+  auto& friendly = AddFriendlyAttack (*c);
+  friendly.set_area (10);
+  friendly.mutable_effects ()->mutable_shield_regen ()->set_percent (30);
+  c.reset ();
+
+  c = characters.CreateNew ("enemy", Faction::GREEN);
+  const auto idEnemy = c->GetId ();
+  c->SetPosition (HexCoord (1, 0));
+  SetHp (*c, 0, 100, 0, 100);
+  NoAttacks (*c);
+  c.reset ();
+
+  c = characters.CreateNew ("ally", Faction::RED);
+  const auto idAlly = c->GetId ();
+  c->SetPosition (HexCoord (0, 1));
+  SetHp (*c, 0, 100, 0, 100);
+  NoAttacks (*c);
+  c.reset ();
+
+  FindTargetsAndDamage ();
+  EXPECT_EQ (characters.GetById (idEnemy)->GetHP ().armour (), 99);
+  EXPECT_FALSE (characters.GetById (idAlly)->GetEffects ().has_shield_regen ());
+}
+
+TEST_F (AreaTargetsTests, OnlyAttackLimit)
+{
+  auto modified = *ctx.RoConfig ();
+  modified.mutable_params ()->set_max_area_targets (3);
+  modified.mutable_params ()->clear_max_area_targets_per_fighter ();
+  SetConfig (modified);
+  AddAttackerAndTargets (5, 10);
+  ExpectRollsForDamaging (5 * (1 + 3));
+}
+
+TEST_F (AreaTargetsTests, OnlyFighterLimit)
+{
+  auto modified = *ctx.RoConfig ();
+  modified.mutable_params ()->clear_max_area_targets ();
+  modified.mutable_params ()->set_max_area_targets_per_fighter (7);
+  SetConfig (modified);
+  AddAttackerAndTargets (1, 10);
+  ExpectRollsForDamaging (1 + 7);
+}
+
+TEST_F (AreaTargetsTests, NoLimits)
+{
+  auto modified = *ctx.RoConfig ();
+  modified.mutable_params ()->clear_max_area_targets ();
+  modified.mutable_params ()->clear_max_area_targets_per_fighter ();
+  SetConfig (modified);
+  AddAttackerAndTargets (2, 12);
+  ExpectRollsForDamaging (2 * (1 + 12));
 }
 
 TEST_F (DamagingRandomRollsTests, HitMissRolledForZeroDamage)
@@ -3408,7 +3950,7 @@ TEST_F (RegenerateHpTests, Works)
   regen->clear_regeneration_mhp (); \
   regen->mutable_regeneration_mhp ()->set_ ## type (t.mhpRegen); \
   c.reset (); \
-  RegenerateHP (db); \
+  RegenerateHP (db, {}); \
   c = characters.GetById (id); \
   EXPECT_EQ (c->GetHP ().other (), 42); \
   EXPECT_EQ (c->GetHP ().mhp ().other (), 42); \
@@ -3433,7 +3975,7 @@ TEST_F (RegenerateHpTests, BuildingsRegenerate)
   regen.mutable_regeneration_mhp ()->set_shield (1'000);
   b.reset ();
 
-  RegenerateHP (db);
+  RegenerateHP (db, {});
 
   b = buildings.GetById (id);
   EXPECT_EQ (b->GetHP ().shield (), 11);
@@ -3450,7 +3992,7 @@ TEST_F (RegenerateHpTests, InsideBuilding)
   regen->mutable_regeneration_mhp ()->set_shield (1'000);
   c.reset ();
 
-  RegenerateHP (db);
+  RegenerateHP (db, {});
 
   c = characters.GetById (id);
   EXPECT_EQ (c->GetHP ().shield (), 11);
@@ -3467,7 +4009,7 @@ TEST_F (RegenerateHpTests, RateModifierEffect)
   c->MutableEffects ().mutable_shield_regen ()->set_percent (50);
   c.reset ();
 
-  RegenerateHP (db);
+  RegenerateHP (db, {});
 
   c = characters.GetById (id);
   EXPECT_EQ (c->GetHP ().shield (), 10 + 15);
@@ -3493,7 +4035,7 @@ TEST_F (RegenerateHpTests, VeryLargeBoostedRate)
           ->set_percent (rateAndPercent.second);
     }
 
-  RegenerateHP (db);
+  RegenerateHP (db, {});
 
   for (const auto id : ids)
     {

@@ -171,15 +171,17 @@ protected:
   {
     Context newCtx(db, ctx.Chain (), ctx.Map (),
                    sbHeight, ctx.BlockHeight (), ctx.Timestamp ());
+    PhaseTimes times(false, sbHeight);
     FameUpdater fame(db, newCtx);
     PXLogic::UpdateState (db, fame, rnd, newCtx, superBlock,
-                          BuildBlockData (moves));
+                          BuildBlockData (moves), times);
   }
 
   void
   UpdateStateBlock (const std::string& movesStr, const bool superBlock)
   {
     UpdateStateWithHeight (ParseJson (movesStr), ctx.Height (), superBlock);
+
   }
 
   /**
@@ -190,7 +192,8 @@ protected:
   UpdateStateWithFame (FameUpdater& fame, const std::string& moveStr)
   {
     const auto blockData = BuildBlockData (ParseJson (moveStr));
-    PXLogic::UpdateState (db, fame, rnd, ctx, true, blockData);
+    PhaseTimes times(false, ctx.Height ());
+    PXLogic::UpdateState (db, fame, rnd, ctx, true, blockData, times);
   }
 
   /**
@@ -307,7 +310,7 @@ TEST_F (PXLogicTests, MovementBeforeTargeting)
   UpdateState ("[]");
 
   ASSERT_EQ (characters.GetById (id2)->GetPosition (), HexCoord (11, 0));
-  ASSERT_FALSE (characters.GetById (id1)->HasTarget ());
+  ASSERT_FALSE (characters.GetById (id1)->HasTargets ());
 
   c = characters.GetById (id2);
   auto* wp = c->MutableProto ().mutable_movement ()->mutable_waypoints ();
@@ -319,7 +322,7 @@ TEST_F (PXLogicTests, MovementBeforeTargeting)
 
   ASSERT_EQ (characters.GetById (id2)->GetPosition (), HexCoord (10, 0));
   c = characters.GetById (id1);
-  const auto& t = c->GetTarget ();
+  const auto& t = c->GetTargets ().attacks (0);
   EXPECT_EQ (t.type (), proto::TargetId::TYPE_CHARACTER);
   EXPECT_EQ (t.id (), id2);
 }
@@ -350,7 +353,8 @@ TEST_F (PXLogicTests, KilledVehicleNoLongerBlocks)
   /* Process one block to allow targeting.  */
   UpdateState ("[]");
   ASSERT_NE (characters.GetById (idObstacle), nullptr);
-  ASSERT_EQ (characters.GetById (idAttacker)->GetTarget ().id (), idObstacle);
+  ASSERT_EQ (characters.GetById (idAttacker)->GetTargets ().attacks (0).id (),
+             idObstacle);
 
   /* Next block, the obstacle should be killed and the moving vehicle
      can be moved into its spot.  */
@@ -481,7 +485,7 @@ TEST_F (PXLogicTests, RangeReduction)
         {
           c = characters.GetById (id);
           EXPECT_TRUE (c->GetEffects ().has_range ());
-          EXPECT_FALSE (c->HasTarget ());
+          EXPECT_FALSE (c->HasTargets ());
           c.reset ();
         }
 
@@ -490,7 +494,7 @@ TEST_F (PXLogicTests, RangeReduction)
         {
           c = characters.GetById (id);
           EXPECT_FALSE (c->GetEffects ().has_range ());
-          EXPECT_TRUE (c->HasTarget ());
+          EXPECT_TRUE (c->HasTargets ());
           c.reset ();
         }
     }
@@ -537,7 +541,7 @@ TEST_F (PXLogicTests, MenteconAlteration)
     {
       c = characters.GetById (id);
       EXPECT_EQ (c->GetHP ().armour (), 100);
-      EXPECT_FALSE (c->HasTarget ());
+      EXPECT_FALSE (c->HasTargets ());
       EXPECT_FALSE (c->GetEffects ().mentecon ());
       c.reset ();
     }
@@ -562,12 +566,12 @@ TEST_F (PXLogicTests, MenteconAlteration)
 
         c = characters.GetById (thisId);
         EXPECT_TRUE (c->GetEffects ().mentecon ());
-        EXPECT_TRUE (c->HasTarget ());
+        EXPECT_TRUE (c->HasTargets ());
         c.reset ();
 
         c = characters.GetById (otherId);
         EXPECT_FALSE (c->GetEffects ().mentecon ());
-        EXPECT_FALSE (c->HasTarget ());
+        EXPECT_FALSE (c->HasTargets ());
         c.reset ();
 
         UpdateState ("[]");
@@ -595,7 +599,7 @@ TEST_F (PXLogicTests, MenteconAlteration)
       for (const auto id : ids)
         {
           c = characters.GetById (id);
-          EXPECT_TRUE (c->HasTarget ());
+          EXPECT_TRUE (c->HasTargets ());
           EXPECT_TRUE (c->GetEffects ().mentecon ());
           c.reset ();
         }
@@ -735,7 +739,7 @@ TEST_F (PXLogicTests, JobsExpireOnlyOnSuperblocks)
 
 TEST_F (PXLogicTests, DamageLists)
 {
-  DamageLists dl(db, 0);
+  DamageLists dl(db, 0, 1);
 
   auto c = CreateCharacter ("domob", Faction::RED);
   const auto idAttacker = c->GetId ();
@@ -761,6 +765,7 @@ TEST_F (PXLogicTests, DamageLists)
   /* Remove the attacks, so the damage list entry is not refreshed.  */
   c = characters.GetById (idAttacker);
   c->MutableProto ().mutable_combat_data ()->clear_attacks ();
+  c->ClearTargets ();
   c.reset ();
 
   /* The damage list entry should still be present 99 blocks after.  */
@@ -1201,8 +1206,8 @@ TEST_F (PXLogicTests, EnterBuildingAndTargetFinding)
   /* Both characters will target and attack each other.  */
   UpdateState ("[]");
 
-  EXPECT_EQ (characters.GetById (2)->GetTarget ().id (), 3);
-  EXPECT_EQ (characters.GetById (3)->GetTarget ().id (), 2);
+  EXPECT_EQ (characters.GetById (2)->GetTargets ().attacks (0).id (), 3);
+  EXPECT_EQ (characters.GetById (3)->GetTargets ().attacks (0).id (), 2);
 
   /* Now the "domob" character will enter the building, and neither will
      target the other any more.  */
@@ -1213,8 +1218,8 @@ TEST_F (PXLogicTests, EnterBuildingAndTargetFinding)
     }
   ])");
 
-  EXPECT_FALSE (characters.GetById (2)->HasTarget ());
-  EXPECT_FALSE (characters.GetById (3)->HasTarget ());
+  EXPECT_FALSE (characters.GetById (2)->HasTargets ());
+  EXPECT_FALSE (characters.GetById (3)->HasTargets ());
 }
 
 TEST_F (PXLogicTests, EnterAndExitBuildingWhenOutside)

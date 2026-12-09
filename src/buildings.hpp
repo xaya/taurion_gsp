@@ -54,18 +54,36 @@ std::vector<HexCoord> GetBuildingShape (const Building& b, const Context& ctx);
 
 /**
  * Returns the area (centre and L1 radius) in which characters can enter
- * the given building and are placed when they leave it.  This is the
- * gateway of the building's type if it has one, and the enter radius
- * around the building's centre otherwise.
+ * a building of the given type, centre and shape trafo and are placed when
+ * they leave it.  This is the gateway of the building's type if it has one,
+ * and the enter radius around the building's centre otherwise.
+ */
+void GetGateway (const std::string& type,
+                 const proto::ShapeTransformation& trafo,
+                 const HexCoord& pos, const RoConfig& cfg,
+                 HexCoord& centre, unsigned& radius);
+
+/**
+ * Returns the gateway area of the given building.
  */
 void GetGateway (const Building& b, const Context& ctx,
                  HexCoord& centre, unsigned& radius);
 
 /**
+ * Returns the tiles in the gateway of a building of the given type, centre
+ * and shape trafo.  This is empty if the type has no gateway, i.e. only
+ * an enter radius.
+ */
+std::vector<HexCoord> GetGatewayTiles (const std::string& type,
+                                       const proto::ShapeTransformation& trafo,
+                                       const HexCoord& pos,
+                                       const RoConfig& cfg);
+
+/**
  * Checks if a building of the given type and rotation can be placed
  * at the given location.  The conditions are that no tile must be taken
- * already by another building or character, and that all tiles must be
- * of the same region.
+ * already by another building or character or be in the gateway of
+ * a building, and that all tiles must be of the same region.
  */
 bool CanPlaceBuilding (const std::string& type,
                        const proto::ShapeTransformation& trafo,

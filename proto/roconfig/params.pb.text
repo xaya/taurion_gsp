@@ -2,12 +2,16 @@ params:
   {
     superblock_seconds: 5
 
-    character_cost: 1
-    character_limit: 20
+    character_cost: 10
+    character_limit: 1
 
     blocked_step_retries: 25
 
     damage_list_blocks: 100
+    damage_list_refresh_blocks: 10
+    max_area_targets: 5
+    max_area_targets_per_fighter: 10
+    max_self_destruct_targets: 10
     prospection_expiry_blocks: 5000
 
     armour_repair_hp_per_block: 100

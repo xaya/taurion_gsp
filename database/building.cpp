@@ -38,6 +38,8 @@ Building::Building (Database& d, const std::string& t,
 
   if (f == Faction::ANCIENT)
     CHECK_EQ (owner, "");
+
+  Validate ();
 }
 
 Building::Building (Database& d, const Database::Result<BuildingResult>& res)
@@ -60,10 +62,13 @@ Building::Building (Database& d, const Database::Result<BuildingResult>& res)
   data = res.GetProto<BuildingResult::proto> ();
 
   VLOG (2) << "Fetched building with ID " << id << " from database result";
+  Validate ();
 }
 
 Building::~Building ()
 {
+  Validate ();
+
   /* For now, we only implement "full update".  For buildings, fields are
      not modified that often, so it seems not like a useful optimisation
      to specifically handle that case.  */
@@ -74,39 +79,25 @@ Building::~Building ()
       VLOG (2)
           << "Building " << id << " has been modified, updating DB";
 
-      auto stmt = db.Prepare (R"(
-        INSERT OR REPLACE INTO `buildings`
-          (`id`, `type`,
-           `faction`, `owner`, `x`, `y`,
-           `hp`, `regendata`, `target`, `friendlytargets`,
-           `attackrange`, `friendlyrange`, `canregen`,
-           `effects`, `proto`)
-          VALUES
-          (?1, ?2,
-           ?3, ?4, ?5, ?6,
-           ?7, ?8, ?9, ?10,
-           ?11, ?12, ?13,
-           ?14, ?15)
-      )");
-
-      stmt.Bind (1, id);
-      stmt.Bind (2, type);
-      BindFactionParameter (stmt, 3, faction);
+      Database::RowWriter row(db, "buildings", id);
+      row.Set ("type", type);
+      row.Set ("faction", faction);
       if (faction == Faction::ANCIENT)
-        stmt.BindNull (4);
+        row.SetNull ("owner");
       else
-        stmt.Bind (4, owner);
-      BindCoordParameter (stmt, 5, 6, pos);
-      CombatEntity::BindFields (stmt, 7, 10, 13);
-      CombatEntity::BindFullFields (stmt, 8, 9, 11, 12);
+        row.Set ("owner", owner);
+      row.Set ("x", pos.GetX ());
+      row.Set ("y", pos.GetY ());
+      CombatEntity::SetFields (row, true);
+      CombatEntity::SetFullFields (row);
 
       if (effects.IsEmpty ())
-        stmt.BindNull (14);
+        row.SetNull ("effects");
       else
-        stmt.BindProto (14, effects);
+        row.SetProto ("effects", effects);
 
-      stmt.BindProto (15, data);
-      stmt.Execute ();
+      row.SetProto ("proto", data);
+      row.InsertOrReplace ();
 
       return;
     }
@@ -222,7 +213,7 @@ BuildingsTable::QueryWithTarget ()
   auto stmt = db.Prepare (R"(
     SELECT *
       FROM `buildings`
-      WHERE (`target` IS NOT NULL) OR `friendlytargets`
+      WHERE (`targets` IS NOT NULL) OR `friendlytargets`
       ORDER BY `id`
   )");
   return stmt.Query<BuildingResult> ();

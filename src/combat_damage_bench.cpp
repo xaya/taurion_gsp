@@ -77,18 +77,19 @@ InsertCharacters (Database& db, const unsigned numIdle,
 
       c = tbl.CreateNew ("red", Faction::RED);
       auto* cd = c->MutableProto ().mutable_combat_data ();
+      proto::AttackTargets t;
       for (unsigned j = 0; j < numAttacks; ++j)
         {
           auto* attack = cd->add_attacks ();
           attack->set_range (1);
           attack->mutable_damage ()->set_min (1);
           attack->mutable_damage ()->set_max (1);
-        }
 
-      proto::TargetId t;
-      t.set_type (proto::TargetId::TYPE_CHARACTER);
-      t.set_id (id);
-      c->SetTarget (t);
+          auto* target = t.add_attacks ();
+          target->set_type (proto::TargetId::TYPE_CHARACTER);
+          target->set_id (id);
+        }
+      c->SetTargets (t);
       c.reset ();
     }
 }
@@ -100,13 +101,14 @@ InsertCharacters (Database& db, const unsigned numIdle,
 void
 UpdateHP (Database& db, xaya::Random& rnd, const Context& ctx)
 {
-  DamageLists dl(db, 0);
+  DamageLists dl(db, 0, 1);
   GroundLootTable loot(db);
   DynObstacles dyn(db, ctx);
 
-  const auto dead = DealCombatDamage (db, dl, rnd, ctx);
+  std::set<TargetKey> regenerated;
+  const auto dead = DealCombatDamage (db, dl, rnd, ctx, regenerated);
   ProcessKills (db, dyn, dl, loot, dead, rnd, ctx);
-  RegenerateHP (db);
+  RegenerateHP (db, regenerated);
 }
 
 /**
