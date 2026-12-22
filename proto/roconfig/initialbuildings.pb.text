@@ -29,32 +29,12 @@ initial_buildings: {
   shape_trafo: { rotation_steps: 0 }
 }
 initial_buildings: {
-  type: "r c2"
+  type: "ancient1"
+  centre: { x: -1240 y: -1407 }
+  shape_trafo: { rotation_steps: 0 }
+}
+initial_buildings: {
+  type: "ancient2"
   centre: { x: 3280 y: -426 }
-  shape_trafo: { rotation_steps: 0 }
-}
-initial_buildings: {
-  type: "r c4"
-  centre: { x: 708 y: -1667 }
-  shape_trafo: { rotation_steps: 0 }
-}
-initial_buildings: {
-  type: "g c1"
-  centre: { x: -4336 y: 3427 }
-  shape_trafo: { rotation_steps: 0 }
-}
-initial_buildings: {
-  type: "g c3"
-  centre: { x: -2997 y: -4 }
-  shape_trafo: { rotation_steps: 0 }
-}
-initial_buildings: {
-  type: "b c1"
-  centre: { x: 50 y: 4088 }
-  shape_trafo: { rotation_steps: 0 }
-}
-initial_buildings: {
-  type: "b c5"
-  centre: { x: 1687 y: 583 }
   shape_trafo: { rotation_steps: 0 }
 }

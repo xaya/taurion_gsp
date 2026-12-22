@@ -40,7 +40,8 @@ class VehicleFitmentsTest (PXTest):
     })
     self.createCharacters ("domob")
     self.generate (1)
-    self.moveCharactersTo ({"domob": {"x": 30, "y": 0}})
+    gateway = self.getBuildings ()[building].data["gateway"]
+    self.moveCharactersTo ({"domob": gateway["centre"]})
     self.getCharacters ()["domob"].sendMove ({"eb": building})
     self.generate (1)
 

@@ -20,7 +20,7 @@
 Tests basic refining service operations.
 """
 
-from pxtest import PXTest, offsetCoord
+from pxtest import PXTest
 
 
 class ServicesRefiningTest (PXTest):
@@ -81,9 +81,7 @@ class ServicesRefiningTest (PXTest):
     # should still work (although it may not make too much sense in this
     # situation).
     b = self.getBuildings ()[bId]
-    self.moveCharactersTo ({
-      "andy": offsetCoord (b.getCentre (), {"x": -30, "y": 0}, False),
-    })
+    self.moveCharactersTo ({"andy": b.data["gateway"]["centre"]})
     self.getCharacters ()["andy"].sendMove ({"eb": bId})
     self.generate (1)
     c = self.getCharacters ()["andy"]
