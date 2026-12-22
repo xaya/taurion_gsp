@@ -2,7 +2,7 @@
 # is then used as basis to assemble the "minimised" real GSP image and
 # also the testing image (with some more dependencies added).
 
-FROM xaya/libxayagame@sha256:2303174359025270fa7b4c931bd741d9455fad7173a2d0b2265ad63cc27fe77a
+FROM xaya/libxayagame@sha256:779ecd8527f706f4e2e6816adafb5c2cb71d936a102c5964895c5d45625862f6
 RUN apt update && apt -y install \
   autoconf \
   autoconf-archive \
