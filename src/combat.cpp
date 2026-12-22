@@ -294,7 +294,7 @@ struct TargetFindingProcessor::TargetingResult
    * The closest targets within each reach for which an attack needs a new
    * target, so that attacks with the same reach look them up only once.
    */
-  std::map<HexCoord::IntT, std::vector<proto::TargetId>> closest;
+  std::map<HexCoord::IntT, TargetFinder::Closest> closest;
 
   /**
    * The index and reach of each attack that picks a new target at random
